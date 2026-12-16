@@ -118,6 +118,25 @@ contexte de ce que tu regardais, puis discute avec ton agent.
   `screenshot`). Les coordonnées sont exprimées dans celles de la capture, puis
   converties en pixels écran. Six allers-retours d'outils maximum par question.
   Quand le mode est off, **aucun** tableau `tools` n'est envoyé au modèle.
+- **Conversation vocale (0.21)** : appui long sur la bulle → « Conversation
+  vocale », raccourci d'app (appui long sur l'icône) ou bouton de l'écran
+  principal. Gros bouton micro : **tap pour parler**, tap pour envoyer (la fin
+  de parole est aussi détectée automatiquement, 30 s maximum). États visibles
+  Écoute / Réflexion / Réponse, transcription affichée. Le son est enregistré en
+  WAV 16 kHz mono (`AudioRecord`), transcrit par **Speaches** en local
+  (`/v1/audio/transcriptions`, faster-whisper), envoyé au gateway dans la
+  conversation active, puis la réponse streamée est découpée en phrases,
+  nettoyée du markdown et lue phrase par phrase (`/v1/audio/speech`, Piper,
+  `MediaPlayer`) dès que la première est prête. Un tap pendant la réponse la
+  coupe et relance l'écoute ; « Annuler » abandonne l'enregistrement ; fermer
+  l'écran coupe micro, requête et lecture. En mode conversation automatique, le
+  micro se rouvre après la réponse. Si la synthèse Speaches échoue, la voix
+  Android (`TextToSpeech`) prend le relais. Le micro n'est jamais ouvert en
+  dehors de cet écran.
+- **Tours vocaux légers** : même session et même fil que le chat (messages
+  marqués 🎙), mais **sans** capture, digest, image ni outils ; seuls les 8
+  derniers messages texte partent, avec une consigne « 1–2 phrases, sans
+  markdown » et `max_completion_tokens: 150`.
 - **Mascotte dessinée au Canvas** : `LobsterView` (idle qui flotte et cligne des
   yeux, réflexion avec pinces qui tapotent, joie avec yeux `^ ^`) et
   `LobsterBubbleView` (badge circulaire, halo pulsé, pastille verte). Le homard
@@ -169,6 +188,21 @@ Ouvrir l'app → **Réglages** (ou appui long sur la bulle → Réglages).
 | Modèle backend | `hyperqwen/qwen4-35b-a3b-qengine` | Toujours transmis dans l'en-tête `x-openclaw-model` ; une valeur vide est remplacée par ce défaut. Le champ `model` reste `openclaw/boss`. |
 | Session | `android:bubbleclaw` | Champ `user`, stable entre les lancements. |
 
+Bloc **Voix** :
+
+| Champ | Défaut | Rôle |
+|---|---|---|
+| URL Speaches | `http://192.168.1.59:18030` | Serveur Speaches local (sans authentification), avec ou sans `/v1`. |
+| Modèle de transcription | `Systran/faster-whisper-base` | Champ `model` de `/v1/audio/transcriptions`. |
+| Langue | `fr` | Champ `language` de la transcription. |
+| Modèle de synthèse vocale | `speaches-ai/piper-fr_FR-upmc-medium` | Champ `model` de `/v1/audio/speech`. |
+| Voix | `upmc` | Champ `voice`, réponse en WAV. |
+| Lire les réponses à voix haute | on | Off : la réponse s'affiche seulement. |
+| Mode conversation automatique | on | Réécoute automatiquement après la réponse. |
+
+**Tester la voix** synthétise une phrase puis la retranscrit et affiche les
+durées mesurées.
+
 Interrupteurs :
 
 - **Capturer l'écran à chaque ouverture** (on) : sans capture, le chat fonctionne
@@ -200,6 +234,9 @@ ou l'erreur réseau en français.
   une action « Arrêter ».
 - **Internet** : uniquement vers le gateway configuré, conversations et rapports
   de crash consentis inclus.
+- **Micro** (`RECORD_AUDIO`, demandé au premier tap sur le micro) : uniquement
+  dans l'écran de conversation vocale, au premier plan. Refusé définitivement,
+  l'écran explique comment l'autoriser et ouvre les paramètres de l'app.
 - **RECEIVE_BOOT_COMPLETED** : `BootReceiver` relance la bulle au démarrage du
   téléphone si elle était active et si l'autorisation d'overlay est toujours
   accordée.
@@ -236,6 +273,13 @@ app/src/main/java/dev/bubbleclaw/
   MainActivity.kt         onboarding + accueil
   SettingsActivity.kt     réglages, test gateway, checklist, bulle on/off
   DiagnosticActivity.kt   trace de crash, état app, journal, copier/partager
+  VoiceActivity.kt        écran vocal : machine à états tap → écoute → STT → gateway → TTS
+  VoiceRecorder.kt        AudioRecord 16 kHz mono → WAV, fin de parole, durée max
+  VoicePlayer.kt          file TTS Speaches → MediaPlayer, repli TextToSpeech, focus audio
+  VoiceOrbView.kt         gros bouton micro animé (niveau, réflexion, réponse)
+  SpeachesClient.kt       STT multipart + TTS WAV (HttpURLConnection, annulable)
+  VoiceMode.kt            historique voix, consigne courte, détecteur de silence, WAV
+  VoiceText.kt            nettoyage markdown + découpage en phrases du flux
 ```
 
 Choix assumés :

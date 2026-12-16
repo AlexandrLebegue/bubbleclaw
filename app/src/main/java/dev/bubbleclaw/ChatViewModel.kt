@@ -21,6 +21,13 @@ class ChatViewModel private constructor(context: Context) {
         fun onChanged()
     }
 
+    /** Main-thread callbacks for one voice turn; stale turns never call back. */
+    interface VoiceTurnListener {
+        fun onVoiceDelta(piece: String)
+        fun onVoiceDone(text: String)
+        fun onVoiceError(message: String)
+    }
+
     companion object {
         @Volatile
         private var instance: ChatViewModel? = null
@@ -80,6 +87,10 @@ class ChatViewModel private constructor(context: Context) {
 
     @Volatile
     private var lastQuestion: String? = null
+
+    /** Generation of the voice turn in flight, -1 when none. */
+    @Volatile
+    private var voiceTurn: Int = -1
 
     init {
         val metas = ConversationStore.list(appContext)
@@ -255,6 +266,57 @@ class ChatViewModel private constructor(context: Context) {
         startTurn()
     }
 
+    /**
+     * Sends a spoken question in the active conversation. Voice turns never attach the
+     * screenshot, the screen digest nor tools, send a short text-only history and cap the
+     * answer length (see [VoiceMode]). A running text turn is cancelled first. Main thread.
+     */
+    fun sendVoice(question: String, listener: VoiceTurnListener) {
+        val clean = question.trim()
+        if (clean.isEmpty()) return
+        if (isStreaming) abortTurnForVoice()
+        lastQuestion = clean
+        addMessage(ChatMessage.user(text = clean).copy(isVoice = true))
+        startTurn(listener)
+    }
+
+    /** Replays the last voice question after a gateway error, without duplicating it. */
+    fun retryVoice(listener: VoiceTurnListener): Boolean {
+        if (isStreaming) abortTurnForVoice()
+        synchronized(lock) { messageList.removeAll { it.isError } }
+        persist()
+        val hasQuestion = synchronized(lock) {
+            messageList.lastOrNull { !it.isToolActivity }?.role == "user"
+        }
+        if (!hasQuestion) return false
+        startTurn(listener)
+        return true
+    }
+
+    /**
+     * Stops the voice turn in flight (barge-in or closing the voice screen). The part of
+     * the answer already received is kept in the thread when [keepPartial] so the history
+     * matches what was heard. Main thread.
+     */
+    fun stopVoiceTurn(keepPartial: Boolean) {
+        if (!isStreaming || voiceTurn != generation) return
+        val partial = streamingText.trim()
+        abortTurnForVoice()
+        if (keepPartial && partial.isNotEmpty()) {
+            addMessage(ChatMessage.assistant("$partial …").copy(isVoice = true))
+        }
+        notifyChanged()
+    }
+
+    private fun abortTurnForVoice() {
+        generation++
+        activeClient?.cancel()
+        streamingText = ""
+        isStreaming = false
+        status = "Prêt"
+        BubbleService.setState(BubbleState.Idle)
+    }
+
     fun retry() {
         if (isStreaming) return
         synchronized(lock) { messageList.removeAll { it.isError } }
@@ -313,30 +375,33 @@ class ChatViewModel private constructor(context: Context) {
 
     private fun resolveAttachContext(): ScreenContextInfo? {
         pendingContext?.let { return it }
+        // Voice turns never carry the screen context, so they do not count here: the first
+        // typed message after a voice exchange still gets the context header.
         val hasUserMessage = synchronized(lock) {
-            messageList.any { it.role == "user" && !it.isToolActivity && !it.isError }
+            messageList.any { it.role == "user" && !it.isToolActivity && !it.isError && !it.isVoice }
         }
         return if (!hasUserMessage || AppPrefs.sendScreenshot) contextInfo else null
     }
 
-    private fun startTurn() {
-        Diag.log("network turn start")
+    private fun startTurn(voice: VoiceTurnListener? = null) {
+        Diag.log(if (voice != null) "network voice turn start" else "network turn start")
         val turn = generation
+        voiceTurn = if (voice != null) turn else -1
         val session = activeSession
         isStreaming = true
         streamingText = ""
         status = "Connexion…"
         BubbleService.setState(BubbleState.Thinking)
         notifyChanged()
-        executor.execute { runTurn(turn, session) }
+        executor.execute { runTurn(turn, session, voice) }
     }
 
-    private fun runTurn(turn: Int, session: String) {
+    private fun runTurn(turn: Int, session: String, voice: VoiceTurnListener?) {
         var iteration = 0
         try {
             while (true) {
                 if (turn != generation) return
-                val tools = if (AppPrefs.controlMode && ScreenReaderService.instance != null) {
+                val tools = if (voice == null && AppPrefs.controlMode && ScreenReaderService.instance != null) {
                     ControlTools.schema()
                 } else {
                     null
@@ -344,10 +409,13 @@ class ChatViewModel private constructor(context: Context) {
                 val client = ApiClient.fromPrefs(session)
                 activeClient = client
                 val result = try {
-                    client.send(buildWire(), tools) { piece ->
+                    val wire = if (voice != null) VoiceMode.toWire(messages()) else buildWire()
+                    val cap = if (voice != null) VoiceMode.MAX_COMPLETION_TOKENS else null
+                    client.send(wire, tools, cap) { piece ->
                         main.post {
                             if (turn == generation) {
                                 streamingText += piece
+                                voice?.onVoiceDelta(piece)
                                 notifyChanged()
                             }
                         }
@@ -364,7 +432,7 @@ class ChatViewModel private constructor(context: Context) {
                                 "Trop d'actions enchaînées, je m'arrête là. Reformule ou relance."
                             )
                         )
-                        finish(false, turn)
+                        finish(false, turn, voice, "")
                         return
                     }
                     addMessage(ChatMessage.assistant(result.content, result.toolCalls))
@@ -399,39 +467,38 @@ class ChatViewModel private constructor(context: Context) {
                 }
 
                 val finalText = result.content.ifBlank { streamingText }
-                addMessage(
-                    ChatMessage.assistant(
-                        finalText.ifBlank { "Réponse vide du gateway, réessaie." }
-                    )
-                )
-                finish(true, turn)
+                    .ifBlank { "Réponse vide du gateway, réessaie." }
+                addMessage(ChatMessage.assistant(finalText).copy(isVoice = voice != null))
+                finish(true, turn, voice, finalText)
                 return
             }
         } catch (e: ApiException) {
-            if (turn == generation) fail(e.message ?: ApiClient.UNREACHABLE, turn)
+            if (turn == generation) fail(e.message ?: ApiClient.UNREACHABLE, turn, voice)
         } catch (e: Exception) {
             if (turn == generation) {
-                fail(e.message?.let { "Erreur : $it" } ?: ApiClient.UNREACHABLE, turn)
+                fail(e.message?.let { "Erreur : $it" } ?: ApiClient.UNREACHABLE, turn, voice)
             }
         }
     }
 
-    private fun finish(success: Boolean, turn: Int) {
+    private fun finish(success: Boolean, turn: Int, voice: VoiceTurnListener?, text: String) {
         main.post {
             if (turn != generation) return@post
             streamingText = ""
             isStreaming = false
             if (success) {
                 status = "En ligne"
-                BubbleService.setState(BubbleState.AnswerReady)
+                // A spoken answer has already been heard: no "answer ready" badge.
+                BubbleService.setState(if (voice != null) BubbleState.Idle else BubbleState.AnswerReady)
             } else {
                 BubbleService.setState(BubbleState.Idle)
             }
             notifyChanged()
+            voice?.onVoiceDone(text)
         }
     }
 
-    private fun fail(message: String, turn: Int) {
+    private fun fail(message: String, turn: Int, voice: VoiceTurnListener?) {
         if (turn != generation) return
         Diag.log("network turn failed")
         addMessage(ChatMessage(role = "assistant", text = message, isError = true))
@@ -442,6 +509,7 @@ class ChatViewModel private constructor(context: Context) {
             status = "Injoignable"
             BubbleService.setState(BubbleState.Idle)
             notifyChanged()
+            voice?.onVoiceError(message)
         }
     }
 

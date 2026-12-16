@@ -751,7 +751,9 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
                 }
             }
             message.role == "tool" -> addActivityLine("↳ ${shorten(message.text, 180)}")
-            message.role == "user" -> addUserBubble(message.text)
+            message.role == "user" -> addUserBubble(
+                if (message.isVoice) "🎙 ${message.text}" else message.text
+            )
             else -> addAssistantBubble(message.text)
         }
     }

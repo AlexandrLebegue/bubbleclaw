@@ -31,4 +31,27 @@ class AppPrefsTest {
         AppPrefs.backendModel = "   "
         assertEquals(AppPrefs.DEFAULT_BACKEND_MODEL, AppPrefs.backendModel)
     }
+
+    @Test
+    fun voiceDefaultsPointToLocalSpeaches() {
+        assertEquals("http://192.168.1.59:18030", AppPrefs.speachesUrl)
+        assertEquals("Systran/faster-whisper-base", AppPrefs.sttModel)
+        assertEquals("fr", AppPrefs.sttLanguage)
+        assertEquals("speaches-ai/piper-fr_FR-upmc-medium", AppPrefs.ttsModel)
+        assertEquals("upmc", AppPrefs.ttsVoice)
+        assertEquals(true, AppPrefs.ttsEnabled)
+        assertEquals(true, AppPrefs.voiceAutoListen)
+    }
+
+    @Test
+    fun voiceSettingsPersistAndBlankFallsBack() {
+        AppPrefs.speachesUrl = "  http://10.0.0.2:8000  "
+        AppPrefs.ttsEnabled = false
+        AppPrefs.voiceAutoListen = false
+        AppPrefs.sttModel = ""
+        assertEquals("http://10.0.0.2:8000", AppPrefs.speachesUrl)
+        assertEquals(false, AppPrefs.ttsEnabled)
+        assertEquals(false, AppPrefs.voiceAutoListen)
+        assertEquals(AppPrefs.DEFAULT_STT_MODEL, AppPrefs.sttModel)
+    }
 }

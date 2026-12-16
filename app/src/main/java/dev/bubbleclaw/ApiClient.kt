@@ -34,6 +34,10 @@ class ApiClient(
     @Volatile
     private var cancelled = false
 
+    /** Optional answer length cap for the current call (voice turns). */
+    @Volatile
+    private var maxCompletionTokens: Int? = null
+
     /** Aborts the in-flight request from another thread and closes its socket. */
     fun cancel() {
         cancelled = true
@@ -59,6 +63,30 @@ class ApiClient(
             return null
         }
 
+        /**
+         * Builds the chat/completions body. `tools` is only present when non-empty and
+         * `max_completion_tokens` only when a cap is requested (voice mode).
+         */
+        fun buildPayload(
+            model: String,
+            sessionId: String,
+            messages: JSONArray,
+            tools: JSONArray?,
+            stream: Boolean,
+            maxCompletionTokens: Int? = null
+        ): JSONObject {
+            val payload = JSONObject()
+                .put("model", model)
+                .put("user", sessionId)
+                .put("stream", stream)
+                .put("messages", messages)
+            if (tools != null && tools.length() > 0) payload.put("tools", tools)
+            if (maxCompletionTokens != null && maxCompletionTokens > 0) {
+                payload.put("max_completion_tokens", maxCompletionTokens)
+            }
+            return payload
+        }
+
         fun fromPrefs(sessionId: String = AppPrefs.sessionId): ApiClient = ApiClient(
             AppPrefs.baseUrl,
             AppPrefs.token,
@@ -72,8 +100,10 @@ class ApiClient(
     fun send(
         messages: JSONArray,
         tools: JSONArray?,
+        maxCompletionTokens: Int? = null,
         onDelta: (String) -> Unit
     ): TurnResult {
+        this.maxCompletionTokens = maxCompletionTokens
         if (streamEnabled) {
             var emitted = false
             try {
@@ -206,15 +236,8 @@ class ApiClient(
         }
     }
 
-    private fun buildPayload(messages: JSONArray, tools: JSONArray?, stream: Boolean): JSONObject {
-        val payload = JSONObject()
-            .put("model", model)
-            .put("user", sessionId)
-            .put("stream", stream)
-            .put("messages", messages)
-        if (tools != null && tools.length() > 0) payload.put("tools", tools)
-        return payload
-    }
+    private fun buildPayload(messages: JSONArray, tools: JSONArray?, stream: Boolean): JSONObject =
+        buildPayload(model, sessionId, messages, tools, stream, maxCompletionTokens)
 
     private fun collectToolCalls(calls: JSONArray, accumulators: MutableMap<Int, ToolAccumulator>) {
         for (i in 0 until calls.length()) {

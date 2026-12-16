@@ -26,7 +26,9 @@ data class ChatMessage(
     val isToolActivity: Boolean = false,
     val timestamp: Long = System.currentTimeMillis(),
     val imagePath: String? = null,
-    val contextHeader: String? = null
+    val contextHeader: String? = null,
+    /** True for turns spoken in the voice screen (persisted, never sent on the wire). */
+    val isVoice: Boolean = false
 ) {
     fun toWireJson(): JSONObject {
         val json = JSONObject()

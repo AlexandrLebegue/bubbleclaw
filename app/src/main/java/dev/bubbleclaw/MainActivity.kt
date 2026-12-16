@@ -49,6 +49,9 @@ class MainActivity : AppCompatActivity() {
 
         startButton = findViewById(R.id.start_button)
         startButton.setOnClickListener { toggleBubble() }
+        findViewById<MaterialButton>(R.id.voice_button).setOnClickListener {
+            startActivity(VoiceActivity.intent(this))
+        }
         findViewById<MaterialButton>(R.id.settings_button).setOnClickListener {
             startActivity(android.content.Intent(this, SettingsActivity::class.java))
         }

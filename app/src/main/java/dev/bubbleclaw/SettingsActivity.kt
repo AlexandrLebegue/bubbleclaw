@@ -104,6 +104,8 @@ class SettingsActivity : AppCompatActivity() {
         }
         renderSkinPicker()
 
+        bindVoiceSettings()
+
         testResult = findViewById(R.id.test_result)
         testButton = findViewById(R.id.test_button)
         testButton.setOnClickListener { testConnection() }
@@ -193,6 +195,77 @@ class SettingsActivity : AppCompatActivity() {
                     ContextCompat.getColor(this, if (ok) R.color.success else R.color.danger)
                 )
                 testButton.isEnabled = true
+            }
+        }.start()
+    }
+
+    private fun bindVoiceSettings() {
+        val speachesUrl = findViewById<EditText>(R.id.speaches_url)
+        val sttModel = findViewById<EditText>(R.id.stt_model)
+        val sttLanguage = findViewById<EditText>(R.id.stt_language)
+        val ttsModel = findViewById<EditText>(R.id.tts_model)
+        val ttsVoice = findViewById<EditText>(R.id.tts_voice)
+        speachesUrl.setText(AppPrefs.speachesUrl)
+        sttModel.setText(AppPrefs.sttModel)
+        sttLanguage.setText(AppPrefs.sttLanguage)
+        ttsModel.setText(AppPrefs.ttsModel)
+        ttsVoice.setText(AppPrefs.ttsVoice)
+        speachesUrl.doAfterTextChanged { AppPrefs.speachesUrl = it?.toString().orEmpty() }
+        sttModel.doAfterTextChanged { AppPrefs.sttModel = it?.toString().orEmpty() }
+        sttLanguage.doAfterTextChanged { AppPrefs.sttLanguage = it?.toString().orEmpty() }
+        ttsModel.doAfterTextChanged { AppPrefs.ttsModel = it?.toString().orEmpty() }
+        ttsVoice.doAfterTextChanged { AppPrefs.ttsVoice = it?.toString().orEmpty() }
+
+        val ttsEnabled = findViewById<SwitchMaterial>(R.id.switch_tts_enabled)
+        val voiceAuto = findViewById<SwitchMaterial>(R.id.switch_voice_auto)
+        ttsEnabled.isChecked = AppPrefs.ttsEnabled
+        voiceAuto.isChecked = AppPrefs.voiceAutoListen
+        ttsEnabled.setOnCheckedChangeListener { _, checked -> AppPrefs.ttsEnabled = checked }
+        voiceAuto.setOnCheckedChangeListener { _, checked -> AppPrefs.voiceAutoListen = checked }
+
+        val voiceButton = findViewById<MaterialButton>(R.id.voice_test_button)
+        val voiceResult = findViewById<TextView>(R.id.voice_test_result)
+        voiceButton.setOnClickListener { testVoice(voiceButton, voiceResult) }
+    }
+
+    /** Round trip: synthesize a sentence with Speaches, then transcribe it back. */
+    private fun testVoice(button: MaterialButton, result: TextView) {
+        SpeachesClient.validateBaseUrl(AppPrefs.speachesUrl)?.let { error ->
+            result.setTextColor(ContextCompat.getColor(this, R.color.danger))
+            result.text = error
+            return
+        }
+        button.isEnabled = false
+        result.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+        result.text = getString(R.string.settings_voice_testing)
+        val directory = java.io.File(cacheDir, "voice/test")
+        Thread {
+            var ok = false
+            val message = try {
+                val client = SpeachesClient.fromPrefs()
+                val ttsStart = System.currentTimeMillis()
+                val audio = client.speak("Bonjour, la voix de BubbleClaw fonctionne.", directory)
+                val ttsMs = System.currentTimeMillis() - ttsStart
+                val sttStart = System.currentTimeMillis()
+                val text = try {
+                    client.transcribe(audio)
+                } finally {
+                    audio.delete()
+                }
+                val sttMs = System.currentTimeMillis() - sttStart
+                ok = true
+                "Voix OK. Synthèse : $ttsMs ms, transcription : $sttMs ms.\nEntendu : « $text »"
+            } catch (e: ApiException) {
+                e.message ?: SpeachesClient.UNREACHABLE
+            } catch (e: Exception) {
+                SpeachesClient.UNREACHABLE
+            }
+            Diag.log(if (ok) "voice test ok" else "voice test failed")
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.text = message
+                result.setTextColor(ContextCompat.getColor(this, if (ok) R.color.success else R.color.danger))
+                button.isEnabled = true
             }
         }.start()
     }

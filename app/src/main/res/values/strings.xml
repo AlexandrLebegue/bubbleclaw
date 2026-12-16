@@ -122,6 +122,51 @@
     <string name="menu_settings">Réglages</string>
     <string name="menu_hide_bubble">Masquer la bulle</string>
     <string name="menu_clear_chat">Effacer la conversation</string>
+    <string name="menu_voice">Conversation vocale</string>
+
+    <string name="shortcut_voice_short">Vocal</string>
+    <string name="shortcut_voice_long">Conversation vocale</string>
+    <string name="main_voice">Conversation vocale</string>
+
+    <string name="voice_title">Conversation vocale</string>
+    <string name="voice_close">Fermer la conversation vocale</string>
+    <string name="voice_you">Toi</string>
+    <string name="voice_empty">Touche le micro, parle, puis touche à nouveau pour envoyer. La conversation est enregistrée dans le fil actif du chat.</string>
+    <string name="voice_cancel">Annuler</string>
+    <string name="voice_mode_auto">Mode mains libres</string>
+    <string name="voice_mode_manual">Mode manuel</string>
+    <string name="voice_mode_text_only">Réponses en texte</string>
+    <string name="voice_mic_start">Parler</string>
+    <string name="voice_mic_stop">Arrêter l\'écoute et envoyer</string>
+    <string name="voice_mic_interrupt">Interrompre la réponse et parler</string>
+    <string name="voice_status_idle">Prêt</string>
+    <string name="voice_status_listening">Écoute…</string>
+    <string name="voice_status_thinking">Réflexion…</string>
+    <string name="voice_status_speaking">Réponse…</string>
+    <string name="voice_status_error">Oups</string>
+    <string name="voice_hint_idle">Touche le micro pour parler.</string>
+    <string name="voice_hint_listening">Parle, puis touche pour envoyer.</string>
+    <string name="voice_hint_transcribing">Transcription de ta voix…</string>
+    <string name="voice_hint_thinking">OpenClaw prépare sa réponse.</string>
+    <string name="voice_hint_speaking">Touche pour l\'interrompre et parler.</string>
+    <string name="voice_hint_heard_nothing">Je n\'ai rien entendu. Touche le micro pour parler.</string>
+    <string name="voice_permission_needed">BubbleClaw a besoin du micro pour t\'écouter. Rien n\'est enregistré en dehors de cet écran.</string>
+    <string name="voice_permission_blocked">Micro refusé. Autorise-le dans Paramètres › Applications › BubbleClaw › Autorisations › Micro.</string>
+    <string name="voice_open_app_settings">Ouvrir les paramètres</string>
+    <string name="voice_open_settings">Réglages voix</string>
+    <string name="voice_in_call">Micro indisponible pendant un appel.</string>
+
+    <string name="settings_voice">Voix</string>
+    <string name="settings_voice_body">Transcription et synthèse vocale locales via Speaches (API compatible OpenAI). Rien ne part ailleurs que vers cette adresse et ton gateway.</string>
+    <string name="settings_speaches_url">URL Speaches</string>
+    <string name="settings_stt_model">Modèle de transcription</string>
+    <string name="settings_stt_language">Langue</string>
+    <string name="settings_tts_model">Modèle de synthèse vocale</string>
+    <string name="settings_tts_voice">Voix</string>
+    <string name="settings_tts_enabled">Lire les réponses à voix haute</string>
+    <string name="settings_voice_auto">Mode conversation automatique (réécoute après la réponse)</string>
+    <string name="settings_voice_test">Tester la voix</string>
+    <string name="settings_voice_testing">Test de la voix en cours…</string>
 
     <string name="screenshot_fullscreen">Capture</string>
     <string name="screenshot_fullscreen_description">Capture de l\'écran. Touche pour fermer.</string>

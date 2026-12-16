@@ -14,6 +14,13 @@ object AppPrefs {
     const val BUBBLE_SIZE_DEFAULT_DP = 48
     const val DEFAULT_BACKEND_MODEL = "hyperqwen/qwen4-35b-a3b-qengine"
 
+    // Voice mode defaults: local Speaches server on the LAN, no auth.
+    const val DEFAULT_SPEACHES_URL = "http://192.168.1.59:18030"
+    const val DEFAULT_STT_MODEL = "Systran/faster-whisper-base"
+    const val DEFAULT_STT_LANGUAGE = "fr"
+    const val DEFAULT_TTS_MODEL = "speaches-ai/piper-fr_FR-upmc-medium"
+    const val DEFAULT_TTS_VOICE = "upmc"
+
     private lateinit var prefs: SharedPreferences
 
     fun init(context: Context) {
@@ -105,4 +112,38 @@ object AppPrefs {
     var activeConversationId: String
         get() = prefs.getString("activeConversationId", "")!!
         set(value) = prefs.edit().putString("activeConversationId", value).apply()
+
+    var speachesUrl: String
+        get() = stringOrDefault("speachesUrl", DEFAULT_SPEACHES_URL)
+        set(value) = prefs.edit().putString("speachesUrl", value.trim()).apply()
+
+    var sttModel: String
+        get() = stringOrDefault("sttModel", DEFAULT_STT_MODEL)
+        set(value) = prefs.edit().putString("sttModel", value.trim()).apply()
+
+    var sttLanguage: String
+        get() = stringOrDefault("sttLanguage", DEFAULT_STT_LANGUAGE)
+        set(value) = prefs.edit().putString("sttLanguage", value.trim()).apply()
+
+    var ttsModel: String
+        get() = stringOrDefault("ttsModel", DEFAULT_TTS_MODEL)
+        set(value) = prefs.edit().putString("ttsModel", value.trim()).apply()
+
+    var ttsVoice: String
+        get() = stringOrDefault("ttsVoice", DEFAULT_TTS_VOICE)
+        set(value) = prefs.edit().putString("ttsVoice", value.trim()).apply()
+
+    /** Speak answers aloud; when off the voice screen only shows the text. */
+    var ttsEnabled: Boolean
+        get() = prefs.getBoolean("ttsEnabled", true)
+        set(value) = prefs.edit().putBoolean("ttsEnabled", value).apply()
+
+    /** Hands-free loop: listen again automatically once the answer has been spoken. */
+    var voiceAutoListen: Boolean
+        get() = prefs.getBoolean("voiceAutoListen", true)
+        set(value) = prefs.edit().putBoolean("voiceAutoListen", value).apply()
+
+    /** Blank values fall back to the default so a cleared field never breaks requests. */
+    private fun stringOrDefault(key: String, default: String): String =
+        prefs.getString(key, default).orEmpty().trim().ifBlank { default }
 }

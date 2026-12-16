@@ -148,6 +148,20 @@
                 app:cornerRadius="18dp" />
         </LinearLayout>
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/voice_button"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="@string/main_voice"
+            android:textAllCaps="false"
+            android:textColor="@color/text_primary"
+            app:backgroundTint="@color/panel_high"
+            app:cornerRadius="18dp"
+            app:icon="@drawable/ic_mic"
+            app:iconGravity="textStart"
+            app:iconTint="@color/coral_light" />
+
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

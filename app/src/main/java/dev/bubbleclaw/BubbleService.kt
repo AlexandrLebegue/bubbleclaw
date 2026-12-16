@@ -47,6 +47,7 @@ class BubbleService : Service() {
         private const val MENU_SETTINGS = 3
         private const val MENU_HIDE = 4
         private const val MENU_CLEAR = 5
+        private const val MENU_VOICE = 6
 
         @Volatile
         private var instance: BubbleService? = null
@@ -701,6 +702,7 @@ class BubbleService : Service() {
         val themed = ContextThemeWrapper(this, R.style.Theme_BubbleClaw)
         val popup = PopupMenu(themed, view)
         popup.menu.add(0, MENU_OPEN, 0, getString(R.string.menu_open_chat))
+        popup.menu.add(0, MENU_VOICE, 0, getString(R.string.menu_voice))
         popup.menu.add(
             0,
             MENU_CONTROL,
@@ -713,6 +715,12 @@ class BubbleService : Service() {
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 MENU_OPEN -> onBubbleTap()
+                MENU_VOICE -> {
+                    Diag.log("voice requested from bubble")
+                    runCatching {
+                        startActivity(VoiceActivity.intent(this).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }.onFailure { Diag.log("voice start failed: ${it.javaClass.simpleName}") }
+                }
                 MENU_CONTROL -> {
                     AppPrefs.controlMode = !AppPrefs.controlMode
                     val message = if (AppPrefs.controlMode) {

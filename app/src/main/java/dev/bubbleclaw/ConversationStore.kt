@@ -184,6 +184,7 @@ object ConversationStore {
             .put("timestamp", message.timestamp)
             .put("error", message.isError)
             .put("toolActivity", message.isToolActivity)
+        if (message.isVoice) json.put("voice", true)
         message.imagePath?.let { json.put("imagePath", it) }
         message.contextHeader?.let { json.put("contextHeader", it) }
         message.toolCallId?.let { json.put("toolCallId", it) }
@@ -226,7 +227,8 @@ object ConversationStore {
             isToolActivity = json.optBoolean("toolActivity", false),
             timestamp = json.optLong("timestamp", System.currentTimeMillis()),
             imagePath = json.optString("imagePath").takeIf { it.isNotEmpty() },
-            contextHeader = json.optString("contextHeader").takeIf { it.isNotEmpty() }
+            contextHeader = json.optString("contextHeader").takeIf { it.isNotEmpty() },
+            isVoice = json.optBoolean("voice", false)
         )
     }
 }

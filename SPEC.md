@@ -161,6 +161,26 @@ Fields persisted in `SharedPreferences`:
 Onboarding + settings host. First launch: three-step card explaining bubble → screenshot →
 conversation, then the permission checklist. Launcher icon and splash use the lobster.
 
+### 3.9 Voice conversation (0.21, tap to talk)
+
+- Entry points: bubble long-press menu « Conversation vocale », static app shortcut
+  (`res/xml/shortcuts.xml`, action `dev.bubbleclaw.action.VOICE`), button on `MainActivity`.
+- `VoiceActivity` (singleTask, own task affinity, handles config changes) owns a main-thread
+  state machine: Idle → Listening → Transcribing → Thinking → Speaking → Idle (+ Error with
+  « Réessayer »). Tap while thinking/speaking = barge-in (stop TTS, stop the turn keeping the
+  partial answer, listen again). Leaving or closing the screen cancels recording, STT, the
+  gateway turn and playback: the microphone is never used in the background.
+- Audio: `AudioRecord` 16 kHz mono PCM → WAV, energy-based end of speech, 30 s max.
+- STT/TTS: local Speaches server (`SpeachesClient`, OpenAI audio API, no auth), URL and models
+  are persisted settings (`AppPrefs`). Android `TextToSpeech` is only a fallback when the
+  Speaches synthesis fails.
+- Gateway: `ChatViewModel.sendVoice` reuses the normal turn loop and session, but the wire is
+  built by `VoiceMode`: system instruction (1–2 spoken sentences, no markdown), last 8 text
+  messages, no image, no context header, no tools, `max_completion_tokens: 150`. Voice
+  messages are persisted in the active conversation with a `voice` flag.
+- The streamed answer is split by `SentenceChunker` (`.`, `!`, `?`, `…`, new lines; markdown,
+  emoji and `<think>` blocks removed) and queued to `VoicePlayer` sentence by sentence.
+
 ## 4. Quality bar
 
 - No `// TODO` left in a user-facing path; no dead code left behind.
