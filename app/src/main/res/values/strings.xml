@@ -138,6 +138,7 @@
     <string name="voice_title">Conversation vocale</string>
     <string name="voice_close">Fermer la conversation vocale</string>
     <string name="voice_you">Toi</string>
+    <string name="voice_user_quote">« %1$s »</string>
     <string name="voice_empty">Touche le micro, parle, puis touche à nouveau pour envoyer. La conversation est enregistrée dans le fil actif du chat.</string>
     <string name="voice_cancel">Annuler</string>
     <string name="voice_mode_auto">Mode mains libres</string>

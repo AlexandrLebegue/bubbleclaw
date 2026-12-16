@@ -36,7 +36,7 @@ class VoicePlayer(context: Context, private val listener: Listener) {
     }
 
     private sealed class Item {
-        class Audio(val file: File) : Item()
+        class Audio(val file: File, val envelope: WavFormat.Envelope?) : Item()
         class Text(val text: String) : Item()
     }
 
@@ -62,6 +62,9 @@ class VoicePlayer(context: Context, private val listener: Listener) {
     private var doneNotified = true
     private var fallbackNotified = false
     private var player: MediaPlayer? = null
+    private var playerStarted = false
+    private var playingEnvelope: WavFormat.Envelope? = null
+    private var systemSpeaking = false
     private var focusRequest: AudioFocusRequest? = null
 
     private var systemTts: TextToSpeech? = null
@@ -73,6 +76,25 @@ class VoicePlayer(context: Context, private val listener: Listener) {
 
     val isActive: Boolean
         get() = !doneNotified
+
+    /**
+     * Loudness of what is being heard right now, 0..1, for the speaking animation. Exact
+     * for Speaches audio (envelope of the WAV at the player position); a speech-like
+     * synthetic curve for the Android voice, whose audio is not observable. Main thread.
+     */
+    fun outputLevel(): Float {
+        val mp = player
+        if (mp != null && playerStarted) {
+            val position = runCatching { mp.currentPosition }.getOrDefault(-1)
+            return playingEnvelope?.at(position) ?: 0.5f
+        }
+        if (systemSpeaking) {
+            val t = System.currentTimeMillis() / 1000.0
+            val syllables = Math.abs(Math.sin(t * 11.0)) * (0.6 + 0.4 * Math.sin(t * 2.3))
+            return (0.25 + 0.6 * syllables).toFloat()
+        }
+        return 0f
+    }
 
     /** Starts a new answer, dropping anything still queued from the previous one. */
     fun begin() {
@@ -95,6 +117,8 @@ class VoicePlayer(context: Context, private val listener: Listener) {
             } catch (e: Exception) {
                 null
             }
+            // Loudness curve computed off the main thread, used to animate the waves.
+            val envelope = file?.let { runCatching { WavFormat.envelope(it.readBytes()) }.getOrNull() }
             main.post {
                 if (turn != generation || released) {
                     file?.delete()
@@ -102,7 +126,7 @@ class VoicePlayer(context: Context, private val listener: Listener) {
                 }
                 pendingSynth--
                 if (file != null) {
-                    queue.add(Item.Audio(file))
+                    queue.add(Item.Audio(file, envelope))
                 } else {
                     Diag.log("voice tts speaches failed, android fallback")
                     queue.add(Item.Text(sentence))
@@ -133,6 +157,9 @@ class VoicePlayer(context: Context, private val listener: Listener) {
         inputClosed = true
         doneNotified = true
         playing = false
+        playerStarted = false
+        playingEnvelope = null
+        systemSpeaking = false
         player?.let { mp ->
             runCatching { mp.stop() }
             mp.release()
@@ -175,19 +202,23 @@ class VoicePlayer(context: Context, private val listener: Listener) {
             listener.onSpeakingStarted()
         }
         when (item) {
-            is Item.Audio -> playFile(item.file)
+            is Item.Audio -> playFile(item.file, item.envelope)
             is Item.Text -> speakWithSystem(item.text)
         }
     }
 
-    private fun playFile(file: File) {
+    private fun playFile(file: File, envelope: WavFormat.Envelope?) {
         val turn = generation
         playing = true
+        playerStarted = false
+        playingEnvelope = envelope
         val mp = MediaPlayer()
         player = mp
         val next = {
             if (turn == generation) {
                 if (player === mp) player = null
+                playerStarted = false
+                playingEnvelope = null
                 runCatching { mp.release() }
                 file.delete()
                 playing = false
@@ -202,7 +233,12 @@ class VoicePlayer(context: Context, private val listener: Listener) {
                 next()
                 true
             }
-            mp.setOnPreparedListener { if (turn == generation) it.start() }
+            mp.setOnPreparedListener {
+                if (turn == generation) {
+                    it.start()
+                    playerStarted = true
+                }
+            }
             mp.prepareAsync()
         } catch (e: Exception) {
             next()
@@ -216,6 +252,7 @@ class VoicePlayer(context: Context, private val listener: Listener) {
             return
         }
         playing = true
+        systemSpeaking = true
         val id = "bc-${System.nanoTime()}"
         currentUtterance = id
         tts.setAudioAttributes(attributes)
@@ -227,6 +264,7 @@ class VoicePlayer(context: Context, private val listener: Listener) {
         if (id == null || id != currentUtterance) return
         currentUtterance = null
         playing = false
+        systemSpeaking = false
         pump()
     }
 

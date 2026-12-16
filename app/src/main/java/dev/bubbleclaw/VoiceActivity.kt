@@ -13,7 +13,6 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -70,15 +69,16 @@ class VoiceActivity : AppCompatActivity(),
     private lateinit var recordingsDir: File
 
     private lateinit var orb: VoiceOrbView
+    private lateinit var wave: VoiceWaveView
+    private lateinit var scrim: View
+    private lateinit var content: View
     private lateinit var lobster: LobsterView
     private lateinit var status: TextView
     private lateinit var hint: TextView
     private lateinit var badge: TextView
     private lateinit var cancelButton: TextView
-    private lateinit var transcriptScroll: ScrollView
-    private lateinit var userLabel: TextView
+    private lateinit var transcriptScroll: MaxHeightScrollView
     private lateinit var userText: TextView
-    private lateinit var answerLabel: TextView
     private lateinit var answerText: TextView
     private lateinit var emptyText: TextView
     private lateinit var errorBox: LinearLayout
@@ -99,6 +99,7 @@ class VoiceActivity : AppCompatActivity(),
     /** Shown instead of the speaking hint when the Android voice replaced Speaches. */
     private var fallbackNotice: String? = null
     private var destroyed = false
+    private var closing = false
 
     private val chunker = SentenceChunker()
     private val streamed = StringBuilder()
@@ -126,9 +127,10 @@ class VoiceActivity : AppCompatActivity(),
         setContentView(R.layout.activity_voice)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val root = findViewById<View>(R.id.voice_root)
-        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+        // Scrim and waves run edge to edge under the system bars; only the content is inset.
+        content = findViewById(R.id.voice_content)
+        ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             view.setPadding(view.paddingLeft, bars.top, view.paddingRight, bars.bottom)
             insets
         }
@@ -139,15 +141,18 @@ class VoiceActivity : AppCompatActivity(),
         recordingsDir = File(cacheDir, "voice/rec")
 
         orb = findViewById(R.id.voice_orb)
+        wave = findViewById(R.id.voice_wave)
+        scrim = findViewById(R.id.voice_scrim)
         status = findViewById(R.id.voice_status)
         hint = findViewById(R.id.voice_hint)
         badge = findViewById(R.id.voice_mode_badge)
         cancelButton = findViewById(R.id.voice_cancel)
         transcriptScroll = findViewById(R.id.voice_transcript_scroll)
-        userLabel = findViewById(R.id.voice_user_label)
         userText = findViewById(R.id.voice_user_text)
-        answerLabel = findViewById(R.id.voice_answer_label)
         answerText = findViewById(R.id.voice_answer_text)
+        transcriptScroll.maxHeight = (resources.displayMetrics.heightPixels * 0.42f).toInt()
+        // The agent waves follow the loudness of the audio actually being played.
+        wave.outputLevel = { player.outputLevel() }
         emptyText = findViewById(R.id.voice_empty)
         errorBox = findViewById(R.id.voice_error_box)
         errorText = findViewById(R.id.voice_error_text)
@@ -159,7 +164,13 @@ class VoiceActivity : AppCompatActivity(),
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         )
 
-        findViewById<View>(R.id.voice_close).setOnClickListener { finish() }
+        findViewById<View>(R.id.voice_close).setOnClickListener { closeAnimated() }
+        findViewById<View>(R.id.voice_settings).setOnClickListener {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = closeAnimated()
+        })
         orb.setOnClickListener { onMicTap() }
         cancelButton.setOnClickListener { cancelCurrent() }
         findViewById<MaterialButton>(R.id.voice_retry).setOnClickListener { retry() }
@@ -168,8 +179,39 @@ class VoiceActivity : AppCompatActivity(),
         viewModel.attach(engineListener)
         Diag.log("voice screen opened")
         render()
+        if (savedInstanceState == null) playEntrance()
         // Restored after process death: never reopen the microphone on our own.
         if (savedInstanceState == null) consumeAutoListen(intent)
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        transcriptScroll.maxHeight = (resources.displayMetrics.heightPixels * 0.42f).toInt()
+    }
+
+    /** Scrim fades in, content rises; the waves grow on their own. */
+    private fun playEntrance() {
+        scrim.alpha = 0f
+        scrim.animate().alpha(1f).setDuration(260).start()
+        content.alpha = 0f
+        content.translationY = 28f * resources.displayMetrics.density
+        content.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setStartDelay(60)
+            .setDuration(320)
+            .setInterpolator(android.view.animation.DecelerateInterpolator(2f))
+            .start()
+    }
+
+    /** Stops audio at once, then lets the overlay melt away before finishing. */
+    private fun closeAnimated() {
+        if (closing) return
+        closing = true
+        stopEverything(keepPartial = true)
+        content.animate().alpha(0f).translationY(20f * resources.displayMetrics.density).setDuration(200).start()
+        scrim.animate().alpha(0f).setStartDelay(60).setDuration(220).start()
+        wave.exit { if (!isFinishing) finish() }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -304,7 +346,10 @@ class VoiceActivity : AppCompatActivity(),
     }
 
     override fun onLevel(level: Float) {
-        if (phase == Phase.Listening) orb.setLevel(level)
+        if (phase == Phase.Listening) {
+            orb.setLevel(level)
+            wave.inputLevel = level
+        }
     }
 
     override fun onRecorded(result: VoiceRecorder.Result) {
@@ -583,9 +628,21 @@ class VoiceActivity : AppCompatActivity(),
             Phase.Speaking -> R.string.voice_status_speaking to R.string.voice_hint_speaking
             Phase.Error -> R.string.voice_status_error to R.string.voice_hint_idle
         }
-        status.setText(statusRes)
+        val newStatus = getString(statusRes)
+        if (status.text.toString() != newStatus) {
+            status.text = newStatus
+            status.alpha = 0.3f
+            status.animate().alpha(1f).setDuration(180).start()
+        }
         val notice = fallbackNotice
         if (phase == Phase.Speaking && notice != null) hint.text = notice else hint.setText(hintRes)
+        wave.mode = when (phase) {
+            Phase.Listening -> VoiceWaveView.Mode.Listening
+            Phase.Transcribing, Phase.Thinking -> VoiceWaveView.Mode.Thinking
+            Phase.Speaking -> VoiceWaveView.Mode.Speaking
+            else -> VoiceWaveView.Mode.Idle
+        }
+        if (phase != Phase.Listening) wave.inputLevel = 0f
         orb.mode = when (phase) {
             Phase.Listening -> VoiceOrbView.Mode.Listening
             Phase.Transcribing, Phase.Thinking -> VoiceOrbView.Mode.Busy
@@ -621,10 +678,8 @@ class VoiceActivity : AppCompatActivity(),
 
     private fun showUserText(text: String) {
         emptyText.visibility = View.GONE
-        userLabel.visibility = View.VISIBLE
         userText.visibility = View.VISIBLE
-        userText.text = text
-        answerLabel.visibility = View.GONE
+        userText.text = getString(R.string.voice_user_quote, text)
         answerText.visibility = View.GONE
         answerText.text = ""
     }
@@ -632,7 +687,10 @@ class VoiceActivity : AppCompatActivity(),
     private fun showAnswerText(text: String) {
         if (text.isEmpty()) return
         emptyText.visibility = View.GONE
-        answerLabel.visibility = View.VISIBLE
+        if (answerText.visibility != View.VISIBLE) {
+            answerText.alpha = 0f
+            answerText.animate().alpha(1f).setDuration(220).start()
+        }
         answerText.visibility = View.VISIBLE
         answerText.text = text
         transcriptScroll.post { transcriptScroll.fullScroll(View.FOCUS_DOWN) }

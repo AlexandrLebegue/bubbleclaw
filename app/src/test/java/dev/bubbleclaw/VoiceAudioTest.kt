@@ -75,4 +75,50 @@ class VoiceAudioTest {
         repeat(40) { detector.feed(500.0) }
         assertTrue(detector.threshold() > 1400.0)
     }
+
+    private fun wav(sampleRate: Int, samples: ShortArray, dataSizeOverride: Int? = null): ByteArray {
+        val data = ByteArray(samples.size * 2)
+        samples.forEachIndexed { i, v ->
+            data[i * 2] = (v.toInt() and 0xFF).toByte()
+            data[i * 2 + 1] = (v.toInt() shr 8 and 0xFF).toByte()
+        }
+        val header = WavFormat.header(sampleRate, 1, 16, dataSizeOverride ?: data.size)
+        return header + data
+    }
+
+    @Test
+    fun envelopeFollowsLoudnessPerWindow() {
+        // 22.05 kHz: 40 ms windows of 882 frames. Silence, then loud, then half.
+        val rate = 22_050
+        val window = rate * 40 / 1000
+        val samples = ShortArray(window * 3) { i ->
+            when (i / window) {
+                0 -> 0
+                1 -> if (i % 2 == 0) 8000 else -8000
+                else -> if (i % 2 == 0) 4000 else -4000
+            }.toShort()
+        }
+        val envelope = WavFormat.envelope(wav(rate, samples))!!
+        assertEquals(3, envelope.values.size)
+        assertEquals(0f, envelope.values[0], 0.001f)
+        assertEquals(1f, envelope.values[1], 0.001f)
+        assertEquals(0.5f, envelope.values[2], 0.001f)
+        assertEquals(1f, envelope.at(45), 0.001f)
+        assertEquals(0f, envelope.at(10_000), 0.0f)
+    }
+
+    @Test
+    fun envelopeAcceptsStreamedDataSizeAndRejectsGarbage() {
+        val samples = ShortArray(1600) { 3000 }
+        val streamed = WavFormat.envelope(wav(16_000, samples, dataSizeOverride = -1))
+        assertEquals(3, streamed!!.values.size)
+        assertEquals(null, WavFormat.envelope(ByteArray(100)))
+        assertEquals(null, WavFormat.envelope("not a wav at all, definitely not".repeat(3).toByteArray()))
+    }
+
+    @Test
+    fun quietClipsAreNotBlownUp() {
+        val envelope = WavFormat.envelope(wav(16_000, ShortArray(640) { 150 }))!!
+        assertTrue(envelope.values[0] < 0.2f)
+    }
 }

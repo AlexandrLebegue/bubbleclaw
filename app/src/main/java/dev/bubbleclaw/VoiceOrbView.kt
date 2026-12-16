@@ -14,9 +14,10 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * Big round microphone button of the voice screen, drawn on a Canvas: coral disc, a mic
- * (or stop square while listening), halo rings that follow the input level, a breathing
- * halo while speaking and a rotating arc while thinking. Animates only when visible.
+ * Big round "glass" microphone button of the voice overlay, drawn on a Canvas: frosted
+ * disc with a white mic at rest, solid white disc with a coral stop square while
+ * listening (halo following the input level), rotating arc while thinking and a soft
+ * breathing halo while the agent speaks. Animates only when visible.
  */
 class VoiceOrbView @JvmOverloads constructor(
     context: Context,
@@ -39,18 +40,22 @@ class VoiceOrbView @JvmOverloads constructor(
     private var phase = 0f
 
     private val coral = ContextCompat.getColor(context, R.color.coral)
-    private val coralLight = ContextCompat.getColor(context, R.color.coral_light)
-    private val ink = ContextCompat.getColor(context, R.color.ink)
-    private val panelHigh = ContextCompat.getColor(context, R.color.panel_high)
+    private val white = 0xFFFFFFFF.toInt()
+    private val glass = 0x33FFFFFF
+    private val glassBorder = 0x59FFFFFF
+    private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = context.resources.displayMetrics.density
+    }
 
     private val discPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
-        color = coralLight
+        color = 0xFFFFFFFF.toInt()
     }
-    private val stopPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ink }
+    private val stopPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = coral }
     private val arcRect = RectF()
     private val stopRect = RectF()
     private val mic: Drawable? = ContextCompat.getDrawable(context, R.drawable.ic_mic)?.mutate()
@@ -124,15 +129,19 @@ class VoiceOrbView @JvmOverloads constructor(
             Mode.Idle -> 0f
         }
         if (halo > 0f) {
-            haloPaint.color = coral
-            haloPaint.alpha = (60 * (1f - halo * 0.4f)).toInt()
+            haloPaint.color = if (mode == Mode.Listening) coral else white
+            haloPaint.alpha = (50 * (1f - halo * 0.4f)).toInt()
             canvas.drawCircle(cx, cy, disc + (maxRadius - disc) * halo, haloPaint)
-            haloPaint.alpha = 70
+            haloPaint.alpha = 60
             canvas.drawCircle(cx, cy, disc + (maxRadius - disc) * halo * 0.55f, haloPaint)
         }
 
-        discPaint.color = if (mode == Mode.Busy) panelHigh else coral
+        discPaint.color = if (mode == Mode.Listening) white else glass
         canvas.drawCircle(cx, cy, disc, discPaint)
+        if (mode != Mode.Listening) {
+            rimPaint.color = glassBorder
+            canvas.drawCircle(cx, cy, disc, rimPaint)
+        }
 
         if (mode == Mode.Busy) {
             arcPaint.strokeWidth = disc * 0.08f
@@ -151,7 +160,7 @@ class VoiceOrbView @JvmOverloads constructor(
                 val left = (cx - size / 2f).toInt()
                 val top = (cy - size / 2f).toInt()
                 it.setBounds(left, top, left + size, top + size)
-                it.setTint(if (mode == Mode.Busy) coralLight else ink)
+                it.setTint(white)
                 it.draw(canvas)
             }
         }

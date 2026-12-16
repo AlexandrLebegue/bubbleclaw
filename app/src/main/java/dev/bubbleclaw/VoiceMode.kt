@@ -138,6 +138,77 @@ object WavFormat {
         return out
     }
 
+    /** Loudness curve of a WAV clip: one value 0..1 per [windowMs] of audio. */
+    class Envelope(val windowMs: Int, val values: FloatArray) {
+        fun at(positionMs: Int): Float {
+            if (values.isEmpty() || positionMs < 0) return 0f
+            val index = positionMs / windowMs
+            return if (index < values.size) values[index] else 0f
+        }
+    }
+
+    /**
+     * Computes the loudness envelope of a 16-bit PCM WAV file (any rate, any channel
+     * count) so the UI can animate exactly with the voice being played. Values are
+     * normalised to the loudest window of the clip. Returns null for other formats.
+     */
+    fun envelope(bytes: ByteArray, windowMs: Int = 40): Envelope? {
+        if (bytes.size < HEADER_SIZE || String(bytes, 0, 4, Charsets.US_ASCII) != "RIFF" ||
+            String(bytes, 8, 4, Charsets.US_ASCII) != "WAVE"
+        ) {
+            return null
+        }
+        fun u16(o: Int) = (bytes[o].toInt() and 0xFF) or ((bytes[o + 1].toInt() and 0xFF) shl 8)
+        fun s32(o: Int) = u16(o) or (u16(o + 2) shl 16)
+        var channels = 0
+        var sampleRate = 0
+        var bits = 0
+        var dataStart = -1
+        var dataLength = 0
+        var offset = 12
+        while (offset + 8 <= bytes.size) {
+            val id = String(bytes, offset, 4, Charsets.US_ASCII)
+            val size = s32(offset + 4)
+            val body = offset + 8
+            if (id == "fmt " && body + 16 <= bytes.size) {
+                if (u16(body) != 1) return null
+                channels = u16(body + 2)
+                sampleRate = s32(body + 4)
+                bits = u16(body + 14)
+            } else if (id == "data") {
+                dataStart = body
+                val remaining = bytes.size - body
+                // Streamed WAVs may carry 0 or 0xFFFFFFFF as data size.
+                dataLength = if (size <= 0 || size > remaining) remaining else size
+                break
+            }
+            if (size < 0 || body + size > bytes.size) return null
+            offset = body + size + (size and 1)
+        }
+        if (dataStart < 0 || bits != 16 || channels <= 0 || sampleRate <= 0) return null
+        val frameBytes = channels * 2
+        val framesPerWindow = maxOf(1, sampleRate * windowMs / 1000)
+        val totalFrames = dataLength / frameBytes
+        val windows = (totalFrames + framesPerWindow - 1) / framesPerWindow
+        val rms = DoubleArray(windows)
+        var peak = 0.0
+        for (w in 0 until windows) {
+            val first = w * framesPerWindow
+            val last = minOf(totalFrames, first + framesPerWindow)
+            var sum = 0.0
+            for (frame in first until last) {
+                val o = dataStart + frame * frameBytes
+                val sample = (u16(o).toShort()).toDouble()
+                sum += sample * sample
+            }
+            val value = Math.sqrt(sum / maxOf(1, last - first))
+            rms[w] = value
+            if (value > peak) peak = value
+        }
+        val reference = maxOf(peak, 1500.0)
+        return Envelope(windowMs, FloatArray(windows) { (rms[it] / reference).toFloat().coerceIn(0f, 1f) })
+    }
+
     /** Root mean square of 16-bit samples, 0..32768. */
     fun rms(samples: ShortArray, count: Int): Double {
         if (count <= 0) return 0.0

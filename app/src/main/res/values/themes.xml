@@ -21,6 +21,13 @@
         <item name="android:windowDrawsSystemBarBackgrounds">true</item>
     </style>
 
+    <!-- Voice overlay: fully transparent window drawn over the current app, edge to edge. -->
+    <style name="Theme.BubbleClaw.Voice" parent="Theme.BubbleClaw.Chat">
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+    </style>
+
     <style name="Theme.BubbleClaw.Dialog" parent="Theme.Material3.Dark.Dialog">
         <item name="android:windowBackground">@color/ink</item>
         <item name="android:windowNoTitle">true</item>

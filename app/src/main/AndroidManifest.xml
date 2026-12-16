@@ -48,7 +48,8 @@
             android:exported="false"
             android:label="@string/voice_title"
             android:launchMode="singleTask"
-            android:taskAffinity="dev.bubbleclaw.voice">
+            android:taskAffinity="dev.bubbleclaw.voice"
+            android:theme="@style/Theme.BubbleClaw.Voice">
             <intent-filter>
                 <action android:name="dev.bubbleclaw.action.VOICE" />
                 <category android:name="android.intent.category.DEFAULT" />

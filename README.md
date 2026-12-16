@@ -140,6 +140,15 @@ contexte de ce que tu regardais, puis discute avec ton agent.
   micro se rouvre après la réponse. Si la synthèse Speaches échoue, la voix
   Android (`TextToSpeech`) prend le relais. Le micro n'est jamais ouvert en
   dehors de cet écran.
+- **Interface vocale intégrée** : l'écran vocal est une fenêtre transparente
+  posée sur l'app en cours, comme un assistant du système. Un voile en dégradé
+  garde le haut de l'écran visible et le bas lisible. En bas, une aurore de
+  vagues floutées (`VoiceWaveView`) s'anime : tons chauds corail/orange/rose
+  qui suivent le niveau du micro quand tu parles, tons froids violet/bleu/rose
+  qui suivent le volume réel de la réponse lue (enveloppe du WAV synchronisée
+  sur `MediaPlayer`), lueur ondulante pendant la réflexion. Statut en pastille
+  « verre » avec le homard, réponse en grand texte blanc, boutons ronds en
+  verre (fermer, micro, réglages), entrée et sortie animées.
 - **Tours vocaux légers** : même session et même fil que le chat (messages
   marqués 🎙), mais **sans** capture, digest, image ni outils ; seuls les 8
   derniers messages texte partent, avec une consigne « 1–2 phrases, sans
@@ -284,7 +293,8 @@ app/src/main/java/dev/bubbleclaw/
   VoiceActivity.kt        écran vocal : machine à états tap → écoute → STT → gateway → TTS
   VoiceRecorder.kt        AudioRecord 16 kHz mono → WAV, fin de parole, durée max
   VoicePlayer.kt          file TTS Speaches → MediaPlayer, repli TextToSpeech, focus audio
-  VoiceOrbView.kt         gros bouton micro animé (niveau, réflexion, réponse)
+  VoiceOrbView.kt         gros bouton micro en verre animé (niveau, réflexion, réponse)
+  VoiceWaveView.kt        aurore de vagues façon assistant système (micro / voix de l'IA)
   SpeachesClient.kt       STT multipart + TTS WAV (HttpURLConnection, annulable)
   VoiceMode.kt            historique voix, consigne courte, détecteur de silence, WAV
   VoiceText.kt            nettoyage markdown + découpage en phrases du flux
