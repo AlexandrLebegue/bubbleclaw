@@ -123,6 +123,13 @@
     <string name="menu_hide_bubble">Masquer la bulle</string>
     <string name="menu_clear_chat">Effacer la conversation</string>
     <string name="menu_voice">Conversation vocale</string>
+    <string name="reaction_voice">Parler</string>
+    <string name="reaction_chat">Discussion</string>
+    <string name="reaction_control_on">Contrôle : activé</string>
+    <string name="reaction_control_off">Contrôle : désactivé</string>
+    <string name="reaction_settings">Réglages</string>
+    <string name="reaction_clear">Effacer</string>
+    <string name="reaction_hide">Masquer</string>
 
     <string name="shortcut_voice_short">Vocal</string>
     <string name="shortcut_voice_long">Conversation vocale</string>

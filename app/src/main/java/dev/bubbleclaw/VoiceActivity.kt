@@ -54,8 +54,13 @@ class VoiceActivity : AppCompatActivity(),
         private const val RELISTEN_DELAY_MS = 350L
         private const val MAX_EMPTY_STREAK = 2
 
-        fun intent(context: android.content.Context): Intent =
-            Intent(context, VoiceActivity::class.java).setAction(ACTION_VOICE)
+        /** When true, the screen starts listening as soon as it opens (bubble long press). */
+        const val EXTRA_AUTO_LISTEN = "dev.bubbleclaw.extra.AUTO_LISTEN"
+
+        fun intent(context: android.content.Context, autoListen: Boolean = false): Intent =
+            Intent(context, VoiceActivity::class.java)
+                .setAction(ACTION_VOICE)
+                .putExtra(EXTRA_AUTO_LISTEN, autoListen)
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -163,6 +168,21 @@ class VoiceActivity : AppCompatActivity(),
         viewModel.attach(engineListener)
         Diag.log("voice screen opened")
         render()
+        // Restored after process death: never reopen the microphone on our own.
+        if (savedInstanceState == null) consumeAutoListen(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeAutoListen(intent)
+    }
+
+    /** Starts listening once for an auto-listen launch, unless already busy. */
+    private fun consumeAutoListen(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_AUTO_LISTEN, false) != true) return
+        intent.removeExtra(EXTRA_AUTO_LISTEN)
+        if (phase == Phase.Idle || phase == Phase.Error) orb.post { if (!destroyed) startListening() }
     }
 
     override fun onResume() {

@@ -118,8 +118,15 @@ contexte de ce que tu regardais, puis discute avec ton agent.
   `screenshot`). Les coordonnées sont exprimées dans celles de la capture, puis
   converties en pixels écran. Six allers-retours d'outils maximum par question.
   Quand le mode est off, **aucun** tableau `tools` n'est envoyé au modèle.
-- **Conversation vocale (0.21)** : appui long sur la bulle → « Conversation
-  vocale », raccourci d'app (appui long sur l'icône) ou bouton de l'écran
+- **Appui long = barre de réactions** : façon réactions Facebook, une barre
+  s'ouvre au-dessus de la bulle et ses emoji jaillissent un par un avec un
+  rebond (🎙️ Parler, 💬 Discussion, 🕹️ Contrôle, ⚙️ Réglages, 🧹 Effacer,
+  🙈 Masquer). 🎙️ est présélectionné côté bulle : **relâcher sans bouger lance
+  la conversation vocale, qui écoute aussitôt**. Glisser le doigt sur un autre
+  emoji le grossit avec son libellé et le choisit au relâchement ; s'éloigner
+  de la barre annule. Avec TalkBack, le menu classique reste utilisé.
+- **Conversation vocale (0.21)** : appui long sur la bulle (voir ci-dessus),
+  raccourci d'app (appui long sur l'icône) ou bouton de l'écran
   principal. Gros bouton micro : **tap pour parler**, tap pour envoyer (la fin
   de parole est aussi détectée automatiquement, 30 s maximum). États visibles
   Écoute / Réflexion / Réponse, transcription affichée. Le son est enregistré en
@@ -273,6 +280,7 @@ app/src/main/java/dev/bubbleclaw/
   MainActivity.kt         onboarding + accueil
   SettingsActivity.kt     réglages, test gateway, checklist, bulle on/off
   DiagnosticActivity.kt   trace de crash, état app, journal, copier/partager
+  ReactionBarView.kt      barre de réactions de l'appui long (Canvas, pop-in en cascade)
   VoiceActivity.kt        écran vocal : machine à états tap → écoute → STT → gateway → TTS
   VoiceRecorder.kt        AudioRecord 16 kHz mono → WAV, fin de parole, durée max
   VoicePlayer.kt          file TTS Speaches → MediaPlayer, repli TextToSpeech, focus audio
@@ -331,8 +339,9 @@ Choix assumés :
 2. Renseigner l'URL du gateway et le jeton, puis **Tester la connexion**.
 3. **Démarrer la bulle**. Le homard apparaît, se déplace et se colle aux bords.
 4. Toucher le homard : capture + ouverture du chat avec le contexte.
-5. Appui long : ouvrir le chat, basculer le mode contrôle, réglages, effacer la
-   conversation, masquer.
+5. Appui long puis relâcher : conversation vocale, le micro s'ouvre directement.
+   Appui long en glissant vers un emoji : discussion, mode contrôle, réglages,
+   effacer la conversation, masquer.
 6. Dans le chat, la pastille verte et le homard joyeux signalent une réponse
    arrivée.
 

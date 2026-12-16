@@ -171,10 +171,18 @@ class BubbleService : Service() {
     private var preChatX = -1
     private var preChatY = -1
 
+    /** Reaction bar shown while the finger stays down after a long press. */
+    private var reactionBar: ReactionBarView? = null
+    private var reactionDefault = -1
+
     private val longPressRunnable = Runnable {
         if (!dragging) {
             longPressFired = true
-            showMenu()
+            Diag.log("bubble long press")
+            bubbleView?.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            bubbleView?.playTapReaction()
+            // Sliding a finger is impractical with TalkBack: keep the classic menu there.
+            if (touchExplorationEnabled() || !showReactions()) showMenu()
         }
     }
 
@@ -223,6 +231,7 @@ class BubbleService : Service() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        removeReactions()
         val layout = params ?: return
         val size = dp(AppPrefs.bubbleSizeDp)
         val width = resources.displayMetrics.widthPixels
@@ -238,6 +247,7 @@ class BubbleService : Service() {
     }
 
     override fun onDestroy() {
+        removeReactions()
         handler.removeCallbacksAndMessages(null)
         snapAnimator?.cancel()
         moveAnimator?.cancel()
@@ -343,6 +353,11 @@ class BubbleService : Service() {
                 handler.postDelayed(longPressRunnable, 480)
             }
             MotionEvent.ACTION_MOVE -> {
+                // After a long press the finger chooses a reaction instead of dragging.
+                if (longPressFired) {
+                    if (reactionBar != null) updateReactionPointer(event.rawX, event.rawY)
+                    return
+                }
                 val dx = event.rawX - downRawX
                 val dy = event.rawY - downRawY
                 if (!dragging && hypot(dx.toDouble(), dy.toDouble()) > dp(8).toDouble()) {
@@ -360,7 +375,17 @@ class BubbleService : Service() {
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 handler.removeCallbacks(longPressRunnable)
-                if (dragging) {
+                val bar = reactionBar
+                if (longPressFired && bar != null) {
+                    if (event.actionMasked == MotionEvent.ACTION_UP) updateReactionPointer(event.rawX, event.rawY)
+                    val picked = if (event.actionMasked == MotionEvent.ACTION_UP) {
+                        bar.items.getOrNull(bar.highlighted)?.id
+                    } else {
+                        null
+                    }
+                    dismissReactions()
+                    picked?.let { runMenuAction(it) }
+                } else if (dragging) {
                     snapToEdge(layout, width, height)
                 } else if (!longPressFired && event.actionMasked == MotionEvent.ACTION_UP) {
                     onBubbleTap()
@@ -713,42 +738,147 @@ class BubbleService : Service() {
         popup.menu.add(0, MENU_CLEAR, 3, getString(R.string.menu_clear_chat))
         popup.menu.add(0, MENU_HIDE, 4, getString(R.string.menu_hide_bubble))
         popup.setOnMenuItemClickListener { item ->
-            when (item.itemId) {
-                MENU_OPEN -> onBubbleTap()
-                MENU_VOICE -> {
-                    Diag.log("voice requested from bubble")
-                    runCatching {
-                        startActivity(VoiceActivity.intent(this).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    }.onFailure { Diag.log("voice start failed: ${it.javaClass.simpleName}") }
-                }
-                MENU_CONTROL -> {
-                    AppPrefs.controlMode = !AppPrefs.controlMode
-                    val message = if (AppPrefs.controlMode) {
-                        if (ScreenReaderService.instance == null) {
-                            "Mode contrôle activé — active le service d'accessibilité pour agir."
-                        } else {
-                            "Mode contrôle activé"
-                        }
-                    } else {
-                        "Mode contrôle désactivé"
-                    }
-                    Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
-                }
-                MENU_SETTINGS -> startActivity(
-                    Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-                MENU_CLEAR -> confirmClearConversation()
-                MENU_HIDE -> {
-                    AppPrefs.bubbleEnabled = false
-                    Toast.makeText(this, "Bulle masquée", Toast.LENGTH_SHORT).show()
-                    stopSelf()
-                }
-            }
+            runMenuAction(item.itemId)
             true
         }
         runCatching { popup.show() }.onFailure {
             Toast.makeText(this, "Menu momentanément indisponible.", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    /** Shared by the reaction bar and the classic popup menu. */
+    private fun runMenuAction(id: Int) {
+        when (id) {
+            MENU_OPEN -> onBubbleTap()
+            MENU_VOICE -> {
+                Diag.log("voice requested from bubble")
+                runCatching {
+                    startActivity(
+                        VoiceActivity.intent(this, autoListen = true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }.onFailure { Diag.log("voice start failed: ${it.javaClass.simpleName}") }
+            }
+            MENU_CONTROL -> {
+                AppPrefs.controlMode = !AppPrefs.controlMode
+                val message = if (AppPrefs.controlMode) {
+                    if (ScreenReaderService.instance == null) {
+                        "Mode contrôle activé — active le service d'accessibilité pour agir."
+                    } else {
+                        "Mode contrôle activé"
+                    }
+                } else {
+                    "Mode contrôle désactivé"
+                }
+                Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+            }
+            MENU_SETTINGS -> startActivity(
+                Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            MENU_CLEAR -> confirmClearConversation()
+            MENU_HIDE -> {
+                AppPrefs.bubbleEnabled = false
+                Toast.makeText(this, "Bulle masquée", Toast.LENGTH_SHORT).show()
+                stopSelf()
+            }
+        }
+    }
+
+    private fun touchExplorationEnabled(): Boolean {
+        val manager = getSystemService(ACCESSIBILITY_SERVICE) as? android.view.accessibility.AccessibilityManager
+        return manager?.isTouchExplorationEnabled == true
+    }
+
+    /**
+     * Shows the reaction bar next to the bubble. Voice is the default pick and sits on
+     * the side of the bubble, so a long press released without moving opens the voice
+     * conversation. Returns false when the overlay cannot be added.
+     */
+    private fun showReactions(): Boolean {
+        val manager = windowManager ?: return false
+        val bubble = bubbleView ?: return false
+        removeReactions()
+        val metrics = resources.displayMetrics
+        val screenWidth = metrics.widthPixels
+        val bubbleRect = bubbleScreenRect(bubble)
+        val onRight = bubbleRect.centerX() > screenWidth / 2
+        val base = listOf(
+            ReactionBarView.Item(MENU_VOICE, "🎙️", getString(R.string.reaction_voice)),
+            ReactionBarView.Item(MENU_OPEN, "💬", getString(R.string.reaction_chat)),
+            ReactionBarView.Item(
+                MENU_CONTROL,
+                "🕹️",
+                getString(if (AppPrefs.controlMode) R.string.reaction_control_on else R.string.reaction_control_off)
+            ),
+            ReactionBarView.Item(MENU_SETTINGS, "⚙️", getString(R.string.reaction_settings)),
+            ReactionBarView.Item(MENU_CLEAR, "🧹", getString(R.string.reaction_clear)),
+            ReactionBarView.Item(MENU_HIDE, "🙈", getString(R.string.reaction_hide))
+        )
+        val items = if (onRight) base.reversed() else base
+        val bar = ReactionBarView(this, items)
+        val width = bar.desiredWidth
+        val height = bar.desiredHeight
+        val gap = dp(8)
+        val x = (bubbleRect.centerX() - width / 2).coerceIn(0, (screenWidth - width).coerceAtLeast(0))
+        val above = bubbleRect.top - gap - bar.pillBottom.toInt()
+        val y = if (above >= dp(24)) above else bubbleRect.bottom + gap - bar.pillTop.toInt()
+        val layout = WindowManager.LayoutParams(
+            width,
+            height,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            this.x = x
+            this.y = y
+        }
+        val added = runCatching { manager.addView(bar, layout) }.isSuccess
+        if (!added) {
+            Diag.log("reaction bar unavailable")
+            return false
+        }
+        reactionBar = bar
+        reactionDefault = items.indexOfFirst { it.id == MENU_VOICE }
+        bar.highlight(reactionDefault)
+        return true
+    }
+
+    private fun updateReactionPointer(rawX: Float, rawY: Float) {
+        val bar = reactionBar ?: return
+        val bubble = bubbleView ?: return
+        val index = bar.pointerAt(rawX, rawY, bubbleScreenRect(bubble), reactionDefault)
+        if (index != bar.highlighted) {
+            bar.highlight(index)
+            if (index >= 0) bubble.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+        }
+    }
+
+    /** Plays the exit animation, then removes the overlay window. */
+    private fun dismissReactions() {
+        val bar = reactionBar ?: return
+        reactionBar = null
+        bar.dismiss { removeReactionView(bar) }
+        // Safety net in case the view stops animating (screen off, detached).
+        handler.postDelayed({ removeReactionView(bar) }, 600)
+    }
+
+    private fun removeReactions() {
+        val bar = reactionBar ?: return
+        reactionBar = null
+        removeReactionView(bar)
+    }
+
+    private fun removeReactionView(bar: ReactionBarView) {
+        if (bar.isAttachedToWindow) runCatching { windowManager?.removeView(bar) }
+    }
+
+    private fun bubbleScreenRect(view: android.view.View): android.graphics.Rect {
+        val location = IntArray(2)
+        view.getLocationOnScreen(location)
+        return android.graphics.Rect(location[0], location[1], location[0] + view.width, location[1] + view.height)
     }
 
     private fun confirmClearConversation() {
