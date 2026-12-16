@@ -185,7 +185,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:background="@drawable/bg_input"
-            android:hint="Systran/faster-whisper-base"
+            android:hint="istupakov/parakeet-tdt-0.6b-v3-onnx"
             android:inputType="text"
             android:padding="14dp"
             android:singleLine="true"

@@ -209,7 +209,7 @@ Bloc **Voix** :
 | Champ | Défaut | Rôle |
 |---|---|---|
 | URL Speaches | `http://192.168.1.59:18030` | Serveur Speaches local (sans authentification), avec ou sans `/v1`. |
-| Modèle de transcription | `Systran/faster-whisper-base` | Champ `model` de `/v1/audio/transcriptions`. |
+| Modèle de transcription | `istupakov/parakeet-tdt-0.6b-v3-onnx` | Champ `model` de `/v1/audio/transcriptions`. |
 | Langue | `fr` | Champ `language` de la transcription. |
 | Modèle de synthèse vocale | `speaches-ai/piper-fr_FR-upmc-medium` | Champ `model` de `/v1/audio/speech`. |
 | Voix | `upmc` | Champ `voice`, réponse en WAV. |

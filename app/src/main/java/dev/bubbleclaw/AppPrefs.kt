@@ -16,7 +16,7 @@ object AppPrefs {
 
     // Voice mode defaults: local Speaches server on the LAN, no auth.
     const val DEFAULT_SPEACHES_URL = "http://192.168.1.59:18030"
-    const val DEFAULT_STT_MODEL = "Systran/faster-whisper-base"
+    const val DEFAULT_STT_MODEL = "istupakov/parakeet-tdt-0.6b-v3-onnx"
     const val DEFAULT_STT_LANGUAGE = "fr"
     const val DEFAULT_TTS_MODEL = "speaches-ai/piper-fr_FR-upmc-medium"
     const val DEFAULT_TTS_VOICE = "upmc"

@@ -35,12 +35,20 @@ class AppPrefsTest {
     @Test
     fun voiceDefaultsPointToLocalSpeaches() {
         assertEquals("http://192.168.1.59:18030", AppPrefs.speachesUrl)
-        assertEquals("Systran/faster-whisper-base", AppPrefs.sttModel)
+        assertEquals("istupakov/parakeet-tdt-0.6b-v3-onnx", AppPrefs.sttModel)
         assertEquals("fr", AppPrefs.sttLanguage)
         assertEquals("speaches-ai/piper-fr_FR-upmc-medium", AppPrefs.ttsModel)
         assertEquals("upmc", AppPrefs.ttsVoice)
         assertEquals(true, AppPrefs.ttsEnabled)
         assertEquals(true, AppPrefs.voiceAutoListen)
+    }
+
+    @Test
+    fun savedSttModelIsNeverOverwrittenByTheNewDefault() {
+        store.values["sttModel"] = "Systran/faster-whisper-base"
+        assertEquals("Systran/faster-whisper-base", AppPrefs.sttModel)
+        AppPrefs.sttModel = "Systran/faster-whisper-small"
+        assertEquals("Systran/faster-whisper-small", AppPrefs.sttModel)
     }
 
     @Test
