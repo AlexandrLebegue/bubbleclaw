@@ -166,7 +166,7 @@ Ouvrir l'app → **Réglages** (ou appui long sur la bulle → Réglages).
 | URL du gateway | vide | Base HTTP de votre gateway, par exemple `http://adresse-du-gateway:18789/v1`. Avec ou sans `/v1` : BubbleClaw ajoute `/v1` seulement s'il manque. |
 | Jeton | vide | Envoyé en `Authorization: Bearer …`. |
 | Modèle | `openclaw/boss` | Champ `model` de la requête, inchangé. |
-| Modèle backend | `hyperqwen/qwen3.8-27b` | Toujours transmis dans l'en-tête `x-openclaw-model` ; une valeur vide est remplacée par ce défaut. Le champ `model` reste `openclaw/boss`. |
+| Modèle backend | `hyperqwen/qwen4-35b-a3b-qengine` | Toujours transmis dans l'en-tête `x-openclaw-model` ; une valeur vide est remplacée par ce défaut. Le champ `model` reste `openclaw/boss`. |
 | Session | `android:bubbleclaw` | Champ `user`, stable entre les lancements. |
 
 Interrupteurs :

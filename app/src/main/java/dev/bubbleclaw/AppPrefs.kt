@@ -12,7 +12,7 @@ object AppPrefs {
     const val BUBBLE_SIZE_MIN_DP = 32
     const val BUBBLE_SIZE_MAX_DP = 72
     const val BUBBLE_SIZE_DEFAULT_DP = 48
-    const val DEFAULT_BACKEND_MODEL = "hyperqwen/qwen3.8-27b"
+    const val DEFAULT_BACKEND_MODEL = "hyperqwen/qwen4-35b-a3b-qengine"
 
     private lateinit var prefs: SharedPreferences
 
@@ -20,6 +20,11 @@ object AppPrefs {
         if (!::prefs.isInitialized) {
             prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
         }
+    }
+
+    /** Test hook: binds the store to an in-memory implementation (JVM unit tests). */
+    internal fun initForTest(store: SharedPreferences) {
+        prefs = store
     }
 
     var baseUrl: String
