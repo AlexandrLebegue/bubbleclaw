@@ -30,9 +30,12 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.widget.doAfterTextChanged
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
 
 class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
 
@@ -57,6 +60,50 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
     private lateinit var mascotSlot: FrameLayout
     private lateinit var mascot: LobsterView
     private lateinit var headerDots: BouncingDotsView
+    private lateinit var wave: VoiceWaveView
+
+    /** Dictation (speech to text) in the composer; the answer stays a normal chat answer. */
+    private enum class Dictation { Off, Listening, Transcribing }
+
+    private var dictation = Dictation.Off
+    private var recorder: VoiceRecorder? = null
+    private val sttExecutor = Executors.newSingleThreadExecutor()
+    @Volatile
+    private var sttClient: SpeachesClient? = null
+    private var sttGeneration = 0
+    private var actionIcon = 0
+    private var lastStreamLength = 0
+    private var lastChunkAt = 0L
+    private var lastChunkSize = 0
+
+    private val dictationListener = object : VoiceRecorder.Listener {
+        override fun onLevel(level: Float) {
+            if (dictation == Dictation.Listening) wave.inputLevel = level
+        }
+
+        override fun onRecorded(result: VoiceRecorder.Result) {
+            recorder = null
+            if (isDestroyed || dictation != Dictation.Listening) {
+                result.file.delete()
+                return
+            }
+            val silent = !result.speechDetected && result.peakRms < 350.0
+            if (result.durationMs < 400 || silent) {
+                result.file.delete()
+                endDictation()
+                toast(getString(R.string.chat_heard_nothing))
+                return
+            }
+            transcribe(result.file)
+        }
+
+        override fun onRecordError(message: String) {
+            recorder = null
+            if (isDestroyed) return
+            endDictation()
+            toast(message)
+        }
+    }
 
     private var renderedCount = -1
     private var wasStreaming = false
@@ -120,6 +167,9 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
         appIcon = findViewById(R.id.app_icon)
         mascotSlot = findViewById(R.id.mascot_slot)
         headerDots = findViewById(R.id.header_dots)
+        wave = findViewById(R.id.chat_wave)
+        // While the answer streams, the waves pulse with the incoming text.
+        wave.outputLevel = { streamLevel() }
 
         bubbleCenterX = intent.getIntExtra(BubbleService.EXTRA_BUBBLE_X, -1)
         bubbleCenterY = intent.getIntExtra(BubbleService.EXTRA_BUBBLE_Y, -1)
@@ -176,6 +226,8 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
         }
 
         viewModel = ChatViewModel.get(this)
+        // Reopening after a pause starts a new (saved) conversation, see SessionPolicy.
+        if (savedInstanceState == null) viewModel.startFreshIfIdle(keepUnreadAnswer = true)
         conversationTitle.setOnClickListener { showConversationPicker() }
         findViewById<TextView>(R.id.new_conversation_button).setOnClickListener {
             viewModel.newConversation()
@@ -194,9 +246,17 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
 
         findViewById<TextView>(R.id.close_button).setOnClickListener { closePanel() }
         findViewById<ImageButton>(R.id.retake_context).setOnClickListener { captureContext() }
-        sendButton.setOnClickListener {
-            if (viewModel.isStreaming) viewModel.cancel() else submit()
+        contextThumb.setOnClickListener {
+            if (currentImagePath != null) showFullScreen(currentImagePath) else captureContext()
         }
+        findViewById<ImageButton>(R.id.voice_mode_button).setOnClickListener {
+            Diag.log("chat -> voice")
+            cancelDictation()
+            runCatching { startActivity(VoiceActivity.intent(this, autoListen = true)) }
+            closePanel()
+        }
+        sendButton.setOnClickListener { onActionTap() }
+        input.doAfterTextChanged { updateActionButton() }
         input.setOnEditorActionListener { _, actionId, event ->
             val enter = event != null &&
                 event.keyCode == KeyEvent.KEYCODE_ENTER &&
@@ -274,8 +334,16 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
             .start()
     }
 
+    override fun onStop() {
+        super.onStop()
+        // The microphone is only used while the panel is in front.
+        if (!isChangingConfigurations) cancelDictation()
+    }
+
     override fun onDestroy() {
         Diag.log("chat activity destroy")
+        cancelDictation()
+        sttExecutor.shutdownNow()
         val rotating = isChangingConfigurations
         runCatching { BubbleService.onChatClosed(this, keepPendingCapture = rotating) }
         runCatching { BubbleService.restoreBubble(restorePosition = !rotating) }
@@ -321,8 +389,8 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
             shimmer?.stop()
             contextCard.foreground = null
             contextApp.text = "Contexte indisponible"
-            contextPage.text = "Ouvre la discussion depuis la bulle pour capturer l'écran."
-            contextThumb.visibility = View.GONE
+            contextPage.text = getString(R.string.chat_capture_tap)
+            showCapturePlaceholder()
             appIcon.setImageResource(R.drawable.ic_launcher)
             currentImagePath = null
             return
@@ -364,10 +432,27 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
         val thumb = thumbPath?.let { runCatching { BitmapFactory.decodeFile(it) }.getOrNull() }
         if (thumb != null) {
             contextThumb.visibility = View.VISIBLE
+            contextThumb.imageTintList = null
+            contextThumb.scaleType = ImageView.ScaleType.CENTER_CROP
+            contextThumb.setPadding(0, 0, 0, 0)
+            contextThumb.contentDescription = getString(R.string.screenshot_fullscreen)
             contextThumb.setImageBitmap(thumb)
         } else {
-            contextThumb.visibility = View.GONE
+            showCapturePlaceholder()
         }
+    }
+
+    /** No screenshot yet: the thumbnail slot becomes a camera button. */
+    private fun showCapturePlaceholder() {
+        contextThumb.visibility = View.VISIBLE
+        contextThumb.setImageResource(R.drawable.ic_camera)
+        contextThumb.imageTintList = android.content.res.ColorStateList.valueOf(
+            ContextCompat.getColor(this, R.color.coral_light)
+        )
+        contextThumb.scaleType = ImageView.ScaleType.CENTER_INSIDE
+        val pad = dp(8)
+        contextThumb.setPadding(pad, pad, pad, pad)
+        contextThumb.contentDescription = getString(R.string.chat_retake_context)
     }
 
     private fun submit() {
@@ -389,9 +474,32 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
         }
         val button = findViewById<ImageButton>(R.id.retake_context)
         button.isEnabled = false
+        // Hide the panel, the keyboard and the bubble for a moment so the screenshot shows
+        // the app behind the chat rather than the chat itself.
+        runCatching {
+            getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                ?.hideSoftInputFromWindow(input.windowToken, 0)
+        }
+        root.animate().cancel()
+        root.alpha = 0f
+        runCatching { BubbleService.setBubbleHidden(true) }
+        root.postDelayed({ captureNow(reader, button) }, 220)
+        // Safety net: never leave the panel invisible if the capture callback is lost.
+        root.postDelayed({
+            if (!isDestroyed && root.alpha == 0f) {
+                runCatching { BubbleService.setBubbleHidden(false) }
+                root.alpha = 1f
+                button.isEnabled = true
+            }
+        }, 5_000)
+    }
+
+    private fun captureNow(reader: ScreenReaderService, button: ImageButton) {
         reader.capture { capture ->
             runOnUiThread {
+                runCatching { BubbleService.setBubbleHidden(false) }
                 if (isFinishing || isDestroyed) return@runOnUiThread
+                root.animate().alpha(1f).setDuration(180).start()
                 button.isEnabled = true
                 if (capture == null) {
                     android.widget.Toast.makeText(
@@ -493,12 +601,9 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
                 if (viewModel.status == "Injoignable") R.color.danger else R.color.success
             )
         )
-        sendButton.isEnabled = true
-        sendButton.alpha = 1f
-        sendButton.setImageResource(if (viewModel.isStreaming) R.drawable.ic_stop else R.drawable.ic_send)
-        sendButton.contentDescription = getString(
-            if (viewModel.isStreaming) R.string.chat_cancel else R.string.chat_send
-        )
+        trackStream()
+        updateActionButton()
+        updateWave()
 
         if (viewModel.isStreaming) {
             mascot.mood = LobsterMood.Thinking
@@ -514,6 +619,192 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
 
         adjustScroll()
     }
+
+    // region Composer action, dictation and waves
+
+    private fun onActionTap() {
+        when {
+            dictation == Dictation.Listening -> recorder?.stop()
+            dictation == Dictation.Transcribing -> cancelDictation()
+            viewModel.isStreaming -> viewModel.cancel()
+            input.text.isNotBlank() -> submit()
+            else -> startDictation()
+        }
+    }
+
+    /** Single round button: mic when the field is empty, send with text, stop while busy. */
+    private fun updateActionButton() {
+        if (!::viewModel.isInitialized) return
+        val live = dictation == Dictation.Listening
+        val icon = when {
+            dictation != Dictation.Off || viewModel.isStreaming -> R.drawable.ic_stop
+            input.text.isNotBlank() -> R.drawable.ic_send
+            else -> R.drawable.ic_mic
+        }
+        sendButton.setBackgroundResource(if (live) R.drawable.bg_chat_action_live else R.drawable.bg_chat_action)
+        sendButton.imageTintList = android.content.res.ColorStateList.valueOf(
+            ContextCompat.getColor(this, if (live) R.color.text_primary else R.color.ink)
+        )
+        sendButton.alpha = if (dictation == Dictation.Transcribing) 0.6f else 1f
+        sendButton.contentDescription = getString(
+            when {
+                dictation != Dictation.Off -> R.string.chat_dictate_stop
+                viewModel.isStreaming -> R.string.chat_cancel
+                input.text.isNotBlank() -> R.string.chat_send
+                else -> R.string.chat_dictate
+            }
+        )
+        if (icon != actionIcon) {
+            val first = actionIcon == 0
+            actionIcon = icon
+            sendButton.setImageResource(icon)
+            if (!first) {
+                sendButton.scaleX = 0.7f
+                sendButton.scaleY = 0.7f
+                sendButton.animate().scaleX(1f).scaleY(1f).setDuration(220)
+                    .setInterpolator(android.view.animation.OvershootInterpolator(2.5f)).start()
+            }
+        }
+    }
+
+    private fun updateWave() {
+        wave.mode = when {
+            dictation == Dictation.Listening -> VoiceWaveView.Mode.Listening
+            dictation == Dictation.Transcribing -> VoiceWaveView.Mode.Thinking
+            viewModel.isStreaming && viewModel.streamingText.isBlank() -> VoiceWaveView.Mode.Thinking
+            viewModel.isStreaming -> VoiceWaveView.Mode.Speaking
+            else -> VoiceWaveView.Mode.Idle
+        }
+        if (dictation != Dictation.Listening) wave.inputLevel = 0f
+    }
+
+    /** Remembers when and how much text arrived, to make the waves pulse with the stream. */
+    private fun trackStream() {
+        if (!viewModel.isStreaming) {
+            lastStreamLength = 0
+            return
+        }
+        val length = viewModel.streamingText.length
+        if (length > lastStreamLength) {
+            lastChunkSize = length - lastStreamLength
+            lastChunkAt = System.currentTimeMillis()
+        }
+        lastStreamLength = length
+    }
+
+    private fun streamLevel(): Float {
+        if (lastChunkAt == 0L) return 0f
+        val age = (System.currentTimeMillis() - lastChunkAt).toFloat()
+        val burst = 0.35f + minOf(0.55f, lastChunkSize / 24f)
+        return (burst * kotlin.math.exp(-age / 420f)).coerceIn(0f, 1f)
+    }
+
+    private fun startDictation() {
+        if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            androidx.core.app.ActivityCompat.requestPermissions(
+                this,
+                arrayOf(android.Manifest.permission.RECORD_AUDIO),
+                REQUEST_DICTATION
+            )
+            return
+        }
+        SpeachesClient.validateBaseUrl(AppPrefs.speachesUrl)?.let {
+            toast(it)
+            return
+        }
+        runCatching {
+            getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                ?.hideSoftInputFromWindow(input.windowToken, 0)
+        }
+        Diag.log("chat dictation start")
+        val next = VoiceRecorder(File(cacheDir, "voice/dictation"), dictationListener)
+        recorder = next
+        next.start()
+        dictation = Dictation.Listening
+        input.isEnabled = false
+        input.hint = getString(R.string.chat_listening_hint)
+        updateActionButton()
+        updateWave()
+    }
+
+    private fun transcribe(file: File) {
+        dictation = Dictation.Transcribing
+        input.hint = getString(R.string.chat_transcribing_hint)
+        updateActionButton()
+        updateWave()
+        val generation = ++sttGeneration
+        val client = SpeachesClient.fromPrefs()
+        sttClient = client
+        sttExecutor.execute {
+            var text: String? = null
+            var error: String? = null
+            try {
+                text = client.transcribe(file)
+            } catch (e: ApiException) {
+                error = e.message ?: SpeachesClient.UNREACHABLE
+            } catch (e: Exception) {
+                error = SpeachesClient.UNREACHABLE
+            } finally {
+                file.delete()
+            }
+            runOnUiThread {
+                if (isDestroyed || generation != sttGeneration) return@runOnUiThread
+                sttClient = null
+                endDictation()
+                when {
+                    error != null -> toast(error!!)
+                    VoiceText.isEmptyTranscript(text) -> toast(getString(R.string.chat_heard_nothing))
+                    else -> insertTranscript(text!!.trim())
+                }
+            }
+        }
+    }
+
+    /** Puts the transcript in the field and, by default, sends it as a normal message. */
+    private fun insertTranscript(text: String) {
+        val current = input.text.toString().trim()
+        val combined = if (current.isEmpty()) text else "$current $text"
+        input.setText(combined)
+        input.setSelection(combined.length)
+        if (AppPrefs.dictationAutoSend && !viewModel.isStreaming) submit()
+    }
+
+    private fun endDictation() {
+        dictation = Dictation.Off
+        input.isEnabled = true
+        input.hint = getString(R.string.chat_hint)
+        if (::wave.isInitialized) wave.inputLevel = 0f
+        updateActionButton()
+        if (::wave.isInitialized) updateWave()
+    }
+
+    private fun cancelDictation() {
+        recorder?.cancel()
+        recorder = null
+        sttGeneration++
+        sttClient?.cancel()
+        sttClient = null
+        if (dictation != Dictation.Off && !isDestroyed) endDictation()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_DICTATION) return
+        if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            startDictation()
+        } else {
+            toast(getString(R.string.chat_mic_denied))
+        }
+    }
+
+    private fun toast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
+    // endregion
 
     private fun showConversationPicker() {
         val conversations = viewModel.conversations()
@@ -927,4 +1218,8 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
         if (value.length <= max) value else value.substring(0, max).trimEnd() + "…"
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private companion object {
+        const val REQUEST_DICTATION = 4108
+    }
 }

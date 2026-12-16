@@ -255,6 +255,14 @@
             android:textColor="@color/text_primary"
             android:textSize="14sp" />
 
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:id="@+id/switch_dictation_auto_send"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/settings_dictation_auto_send"
+            android:textColor="@color/text_primary"
+            android:textSize="14sp" />
+
         <com.google.android.material.button.MaterialButton
             android:id="@+id/voice_test_button"
             android:layout_width="match_parent"
@@ -312,6 +320,34 @@
             android:text="@string/settings_stream"
             android:textColor="@color/text_primary"
             android:textSize="14sp" />
+
+        <TextView
+            style="@style/BubbleClaw.SectionTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="@string/settings_new_session"
+            android:textSize="14sp" />
+
+        <TextView
+            style="@style/BubbleClaw.Body"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="@string/settings_new_session_body" />
+
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/session_choices"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
 
         <TextView
             style="@style/BubbleClaw.SectionTitle"

@@ -58,8 +58,9 @@ object AppPrefs {
         get() = prefs.getString("sessionId", "android:bubbleclaw")!!
         set(value) = prefs.edit().putString("sessionId", value.trim()).apply()
 
+    /** Off by default since 0.23: the chat opens instantly, capture is one tap away. */
     var autoScreenshot: Boolean
-        get() = prefs.getBoolean("autoScreenshot", true)
+        get() = prefs.getBoolean("autoScreenshot", false)
         set(value) = prefs.edit().putBoolean("autoScreenshot", value).apply()
 
     var includeVisibleText: Boolean
@@ -142,6 +143,16 @@ object AppPrefs {
     var voiceAutoListen: Boolean
         get() = prefs.getBoolean("voiceAutoListen", true)
         set(value) = prefs.edit().putBoolean("voiceAutoListen", value).apply()
+
+    /** Dictation in the chat sends the transcript right away (normal, long answer). */
+    var dictationAutoSend: Boolean
+        get() = prefs.getBoolean("dictationAutoSend", true)
+        set(value) = prefs.edit().putBoolean("dictationAutoSend", value).apply()
+
+    /** See [SessionPolicy]: 0 = every opening, -1 = never, otherwise idle minutes. */
+    var newSessionAfterMinutes: Int
+        get() = prefs.getInt("newSessionAfterMinutes", SessionPolicy.DEFAULT_MINUTES)
+        set(value) = prefs.edit().putInt("newSessionAfterMinutes", value).apply()
 
     /** Blank values fall back to the default so a cleared field never breaks requests. */
     private fun stringOrDefault(key: String, default: String): String =

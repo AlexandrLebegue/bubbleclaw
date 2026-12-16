@@ -26,7 +26,7 @@
     <string name="chat_capture_loading">Capture de l\'écran…</string>
     <string name="chat_capture_preparing">Préparation du contexte…</string>
     <string name="chat_context_unavailable">Capture impossible : active le service d\'accessibilité.</string>
-    <string name="chat_empty_welcome">Touche la bulle, je regarde ton écran et on discute.</string>
+    <string name="chat_empty_welcome">Écris ou touche le micro pour dicter. 📷 joint une capture de l\'écran si besoin.</string>
     <string name="chat_clear">Effacer la conversation</string>
     <string name="chat_clear_all">Effacer toutes les conversations</string>
     <string name="chat_clear_confirm">Effacer toute la conversation ?</string>
@@ -51,6 +51,20 @@
     <string name="chat_delete_confirm">Supprimer cette conversation ?</string>
     <string name="chat_delete_yes">Supprimer</string>
     <string name="chat_delete_no">Annuler</string>
+    <string name="chat_voice_mode">Passer en conversation vocale</string>
+    <string name="chat_dictate">Dicter un message</string>
+    <string name="chat_dictate_stop">Arrêter la dictée</string>
+    <string name="chat_listening_hint">Je t\'écoute… touche ■ pour terminer</string>
+    <string name="chat_transcribing_hint">Transcription…</string>
+    <string name="chat_heard_nothing">Je n\'ai rien entendu.</string>
+    <string name="chat_mic_denied">Autorise le micro pour dicter (Paramètres › Applications › BubbleClaw › Autorisations).</string>
+    <string name="chat_capture_tap">Touche 📷 pour joindre une capture de l\'écran.</string>
+    <string name="settings_new_session">Nouvelle conversation après une pause</string>
+    <string name="settings_new_session_body">À l\'ouverture du chat ou du mode vocal, une nouvelle conversation démarre si la précédente est inactive depuis ce délai. Les anciennes restent dans la liste des conversations.</string>
+    <string name="settings_new_session_every">À chaque ouverture</string>
+    <string name="settings_new_session_minutes">%1$d min</string>
+    <string name="settings_new_session_never">Jamais</string>
+    <string name="settings_dictation_auto_send">Envoyer la dictée du chat automatiquement</string>
 
     <string name="settings_title">Réglages</string>
     <string name="settings_gateway">Gateway OpenClaw</string>
@@ -139,6 +153,7 @@
     <string name="voice_close">Fermer la conversation vocale</string>
     <string name="voice_you">Toi</string>
     <string name="voice_user_quote">« %1$s »</string>
+    <string name="voice_badge">%1$s · %2$s</string>
     <string name="voice_empty">Touche le micro, parle, puis touche à nouveau pour envoyer. La conversation est enregistrée dans le fil actif du chat.</string>
     <string name="voice_cancel">Annuler</string>
     <string name="voice_mode_auto">Mode mains libres</string>

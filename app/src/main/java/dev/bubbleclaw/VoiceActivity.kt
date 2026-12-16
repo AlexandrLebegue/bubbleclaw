@@ -113,6 +113,7 @@ class VoiceActivity : AppCompatActivity(),
     private val engineListener = object : ChatViewModel.Listener {
         override fun onChanged() {
             main.post {
+                if (!destroyed) updateBadge()
                 if (!destroyed && turnActive && !viewModel.isStreaming) {
                     turnActive = false
                     player.stop()
@@ -177,6 +178,8 @@ class VoiceActivity : AppCompatActivity(),
         errorSecondary.setOnClickListener { openFailureSettings() }
 
         viewModel.attach(engineListener)
+        // A new activation after a pause starts a new (saved) conversation.
+        if (savedInstanceState == null) viewModel.startFreshIfIdle()
         Diag.log("voice screen opened")
         render()
         if (savedInstanceState == null) playEntrance()
@@ -224,6 +227,7 @@ class VoiceActivity : AppCompatActivity(),
     private fun consumeAutoListen(intent: Intent?) {
         if (intent?.getBooleanExtra(EXTRA_AUTO_LISTEN, false) != true) return
         intent.removeExtra(EXTRA_AUTO_LISTEN)
+        if (phase == Phase.Idle && !turnActive && !player.isActive && viewModel.startFreshIfIdle()) updateBadge()
         if (phase == Phase.Idle || phase == Phase.Error) orb.post { if (!destroyed) startListening() }
     }
 
@@ -667,13 +671,14 @@ class VoiceActivity : AppCompatActivity(),
     }
 
     private fun updateBadge() {
-        badge.setText(
+        val mode = getString(
             when {
                 !AppPrefs.ttsEnabled -> R.string.voice_mode_text_only
                 AppPrefs.voiceAutoListen -> R.string.voice_mode_auto
                 else -> R.string.voice_mode_manual
             }
         )
+        badge.text = getString(R.string.voice_badge, mode, viewModel.activeConversationTitle())
     }
 
     private fun showUserText(text: String) {

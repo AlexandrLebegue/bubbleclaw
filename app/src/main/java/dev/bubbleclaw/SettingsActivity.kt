@@ -103,6 +103,7 @@ class SettingsActivity : AppCompatActivity() {
             BubbleService.refreshBubbleSize()
         }
         renderSkinPicker()
+        renderSessionChoices()
 
         bindVoiceSettings()
 
@@ -221,6 +222,9 @@ class SettingsActivity : AppCompatActivity() {
         ttsEnabled.isChecked = AppPrefs.ttsEnabled
         voiceAuto.isChecked = AppPrefs.voiceAutoListen
         ttsEnabled.setOnCheckedChangeListener { _, checked -> AppPrefs.ttsEnabled = checked }
+        val dictationAutoSend = findViewById<SwitchMaterial>(R.id.switch_dictation_auto_send)
+        dictationAutoSend.isChecked = AppPrefs.dictationAutoSend
+        dictationAutoSend.setOnCheckedChangeListener { _, checked -> AppPrefs.dictationAutoSend = checked }
         voiceAuto.setOnCheckedChangeListener { _, checked -> AppPrefs.voiceAutoListen = checked }
 
         val voiceButton = findViewById<MaterialButton>(R.id.voice_test_button)
@@ -268,6 +272,48 @@ class SettingsActivity : AppCompatActivity() {
                 button.isEnabled = true
             }
         }.start()
+    }
+
+    /** Chips: every opening / 5 / 10 / 30 min / never (see SessionPolicy). */
+    private fun renderSessionChoices() {
+        val container = findViewById<LinearLayout>(R.id.session_choices)
+        container.removeAllViews()
+        val selected = AppPrefs.newSessionAfterMinutes
+        for (choice in SessionPolicy.CHOICES) {
+            val active = choice == selected
+            val label = when (choice) {
+                SessionPolicy.EVERY_OPENING -> getString(R.string.settings_new_session_every)
+                SessionPolicy.NEVER -> getString(R.string.settings_new_session_never)
+                else -> getString(R.string.settings_new_session_minutes, choice)
+            }
+            container.addView(
+                TextView(this).apply {
+                    text = label
+                    textSize = 13f
+                    gravity = Gravity.CENTER
+                    minHeight = dp(40)
+                    setPadding(dp(14), dp(8), dp(14), dp(8))
+                    setBackgroundResource(
+                        if (active) R.drawable.bg_composer_toggle_on else R.drawable.bg_composer_toggle_off
+                    )
+                    setTextColor(
+                        ContextCompat.getColor(
+                            this@SettingsActivity,
+                            if (active) R.color.coral_light else R.color.text_secondary
+                        )
+                    )
+                    isSelected = active
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { marginEnd = dp(8) }
+                    setOnClickListener {
+                        AppPrefs.newSessionAfterMinutes = choice
+                        renderSessionChoices()
+                    }
+                }
+            )
+        }
     }
 
     private fun renderSkinPicker() {

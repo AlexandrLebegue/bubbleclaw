@@ -27,6 +27,15 @@ contexte de ce que tu regardais, puis discute avec ton agent.
   quand l'app est un navigateur connu, titre de fenêtre sinon, texte visible en
   option. La carte de contexte est une seule ligne compacte : icône de l'app,
   nom, page et vignette 36 dp. Toute la ligne ouvre la capture en plein écran.
+- **Chat en verre (0.23)** : même famille visuelle que le mode vocal. Voile en
+  dégradé, panneau givré légèrement transparent, aurore de vagues derrière le
+  panneau (lueur calme au repos, ondulation pendant la réflexion, pulsation au
+  rythme du texte reçu, vagues qui suivent la voix pendant la dictée), bulles
+  utilisateur en dégradé chaud, bulles de réponse en verre. Le bouton rond du
+  composeur change de rôle : micro quand le champ est vide (**dictée** :
+  transcription Speaches insérée et envoyée, réponse normale et complète),
+  envoi quand il y a du texte, stop pendant une réponse. Dans l'en-tête, un
+  bouton vagues bascule vers la conversation vocale.
 - **Panneau de discussion flottant** : la fenêtre de chat est translucide avec
   un léger voile sombre (`#66000000`) pour détacher la discussion de l'app
   derrière ; seule la carte du panneau est opaque (`#FF1B1518`, largeur 92 %
@@ -221,8 +230,16 @@ durées mesurées.
 
 Interrupteurs :
 
-- **Capturer l'écran à chaque ouverture** (on) : sans capture, le chat fonctionne
-  mais sans image ni carte de contexte.
+- **Capturer l'écran à chaque ouverture** (off depuis la 0.23) : le chat
+  s'ouvre aussitôt avec le nom de l'app et la page ; le bouton 📷 (en-tête ou
+  carte de contexte) capture l'écran à la demande, en masquant un instant le
+  panneau et la bulle, et la capture part avec le message suivant.
+- **Nouvelle conversation après une pause** (10 min) : à l'ouverture du chat
+  ou du mode vocal, une nouvelle conversation démarre si la précédente est
+  inactive depuis ce délai (choix : à chaque ouverture, 5, 10, 30 min,
+  jamais). Les anciennes restent dans le sélecteur ; une « Réponse prête » non
+  lue n'est jamais masquée.
+- **Envoyer la dictée du chat automatiquement** (on).
 - **Inclure le texte visible** (off) : ajoute un digest des textes de la fenêtre
   active au premier message (max 1500 caractères).
 - **Mode contrôle** (off) : autorise les outils d'action sur l'écran.
@@ -298,6 +315,7 @@ app/src/main/java/dev/bubbleclaw/
   SpeachesClient.kt       STT multipart + TTS WAV (HttpURLConnection, annulable)
   VoiceMode.kt            historique voix, consigne courte, détecteur de silence, WAV
   VoiceText.kt            nettoyage markdown + découpage en phrases du flux
+  SessionPolicy.kt        règle « nouvelle conversation après une pause »
 ```
 
 Choix assumés :
@@ -348,7 +366,8 @@ Choix assumés :
 1. Accorder l'overlay, le service d'accessibilité et les notifications.
 2. Renseigner l'URL du gateway et le jeton, puis **Tester la connexion**.
 3. **Démarrer la bulle**. Le homard apparaît, se déplace et se colle aux bords.
-4. Toucher le homard : capture + ouverture du chat avec le contexte.
+4. Toucher le homard : ouverture du chat avec le contexte (app, page) ; 📷 pour
+   joindre une capture, micro pour dicter.
 5. Appui long puis relâcher : conversation vocale, le micro s'ouvre directement.
    Appui long en glissant vers un emoji : discussion, mode contrôle, réglages,
    effacer la conversation, masquer.

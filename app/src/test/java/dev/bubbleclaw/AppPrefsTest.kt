@@ -62,4 +62,15 @@ class AppPrefsTest {
         assertEquals(false, AppPrefs.voiceAutoListen)
         assertEquals(AppPrefs.DEFAULT_STT_MODEL, AppPrefs.sttModel)
     }
+
+    @Test
+    fun chatDefaultsForOnePointTwentyThree() {
+        assertEquals(false, AppPrefs.autoScreenshot)
+        assertEquals(true, AppPrefs.dictationAutoSend)
+        assertEquals(SessionPolicy.DEFAULT_MINUTES, AppPrefs.newSessionAfterMinutes)
+        store.values["autoScreenshot"] = true
+        assertEquals(true, AppPrefs.autoScreenshot)
+        AppPrefs.newSessionAfterMinutes = SessionPolicy.NEVER
+        assertEquals(SessionPolicy.NEVER, AppPrefs.newSessionAfterMinutes)
+    }
 }

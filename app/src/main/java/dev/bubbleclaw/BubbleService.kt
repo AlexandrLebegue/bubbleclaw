@@ -128,6 +128,11 @@ class BubbleService : Service() {
             activity.requestCloseFromBubble()
         }
 
+        /** Hides the bubble while the chat takes an on-demand screenshot. */
+        fun setBubbleHidden(hidden: Boolean) {
+            instance?.bubbleView?.visibility = if (hidden) android.view.View.INVISIBLE else android.view.View.VISIBLE
+        }
+
         fun sinkBubble() {
             instance?.animateBubbleSink()
         }

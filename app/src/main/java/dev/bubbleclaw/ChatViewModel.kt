@@ -88,6 +88,10 @@ class ChatViewModel private constructor(context: Context) {
     @Volatile
     private var lastQuestion: String? = null
 
+    /** A typed answer finished while the panel was closed and has not been opened yet. */
+    @Volatile
+    private var unreadAnswer = false
+
     /** Generation of the voice turn in flight, -1 when none. */
     @Volatile
     private var voiceTurn: Int = -1
@@ -178,6 +182,30 @@ class ChatViewModel private constructor(context: Context) {
         notifyChanged()
     }
 
+    /**
+     * Called when the chat or the voice screen is opened: starts a new conversation when
+     * the active one has been idle for longer than the user setting (see [SessionPolicy]).
+     * The previous conversation stays saved. Never interrupts a turn in progress.
+     * Returns true when a new conversation was started. Main thread.
+     */
+    fun startFreshIfIdle(keepUnreadAnswer: Boolean = false): Boolean {
+        if (isStreaming) return false
+        // "Réponse prête": the user comes back to read it, never hide it in the history.
+        val unread = unreadAnswer
+        unreadAnswer = false
+        if (keepUnreadAnswer && unread) return false
+        val last = synchronized(lock) { messageList.lastOrNull()?.timestamp }
+        if (!SessionPolicy.shouldStartNew(last, System.currentTimeMillis(), AppPrefs.newSessionAfterMinutes)) {
+            return false
+        }
+        Diag.log("new conversation after idle")
+        val meta = ConversationStore.create(appContext, AppPrefs.sessionId)
+        generation++
+        activate(meta, emptyList())
+        notifyChanged()
+        return true
+    }
+
     fun switchConversation(id: String) {
         if (id == activeId) return
         val meta = ConversationStore.list(appContext).firstOrNull { it.id == id } ?: return
@@ -234,6 +262,7 @@ class ChatViewModel private constructor(context: Context) {
             }?.text
         }
         AppPrefs.activeConversationId = meta.id
+        unreadAnswer = false
         pendingContext = null
         pendingAttachmentPath = null
         streamingText = ""
@@ -247,10 +276,12 @@ class ChatViewModel private constructor(context: Context) {
         val clean = question.trim()
         if (clean.isEmpty() || isStreaming) return
 
+        // A capture taken on purpose with the camera button always goes with the message.
+        val explicitCapture = pendingContext != null
         val attached = resolveAttachContext()
         val header = attached?.let { buildContextHeader(it) }
         val sourceImage = pendingAttachmentPath
-            ?: if (AppPrefs.sendScreenshot) attached?.imagePath else null
+            ?: if (AppPrefs.sendScreenshot || explicitCapture) attached?.imagePath else null
         val imagePath = ConversationStore.attachImage(appContext, activeId, sourceImage)
         pendingContext = null
         pendingAttachmentPath = null
@@ -487,6 +518,7 @@ class ChatViewModel private constructor(context: Context) {
             streamingText = ""
             isStreaming = false
             if (success) {
+                if (voice == null && !BubbleService.isChatOpen()) unreadAnswer = true
                 status = "En ligne"
                 // A spoken answer has already been heard: no "answer ready" badge.
                 BubbleService.setState(if (voice != null) BubbleState.Idle else BubbleState.AnswerReady)
