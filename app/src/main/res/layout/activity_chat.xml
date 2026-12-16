@@ -200,6 +200,7 @@
             android:id="@+id/scroll"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_weight="1"
             android:clipToPadding="false"
             android:fillViewport="false"
             android:minHeight="180dp">

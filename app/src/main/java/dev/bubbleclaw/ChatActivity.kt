@@ -119,6 +119,9 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
     private var bubbleCenterY = -1
     private var closing = false
 
+    /** Keyboard open: the composer must stay visible above it, messages shrink first. */
+    private var imeVisible = false
+
     private val pickAttachment = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) importAttachment(uri)
     }
@@ -218,7 +221,14 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
             val system = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
             view.setPadding(0, system.top, 0, maxOf(system.bottom, ime.bottom))
-            view.post { updatePanelGeometry() }
+            val keyboard = insets.isVisible(WindowInsetsCompat.Type.ime())
+            val opened = keyboard && !imeVisible
+            imeVisible = keyboard
+            view.post {
+                updatePanelGeometry()
+                // Keep the latest message in sight right above the field being typed in.
+                if (opened) scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+            }
             insets
         }
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
@@ -1203,10 +1213,20 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
             (available * 0.80f).toInt(),
             (available - dp(88) - dp(16)).coerceAtLeast(dp(120))
         )
-        val contextHeight = if (contextCard.visibility == View.VISIBLE) contextCard.measuredHeight else 0
+        // While typing on a small screen, fold the context card (📷 stays in the header).
+        val withoutCard = maxPanel - headerRow.measuredHeight - inputRow.measuredHeight
+        val showCard = !imeVisible || withoutCard - contextCard.measuredHeight >= dp(140)
+        val cardVisibility = if (showCard) View.VISIBLE else View.GONE
+        if (contextCard.visibility != cardVisibility) contextCard.post { contextCard.visibility = cardVisibility }
+        val contextHeight = if (showCard) contextCard.measuredHeight else 0
         val fixed = headerRow.measuredHeight + contextHeight + inputRow.measuredHeight
-        val maxScroll = (maxPanel - fixed).coerceAtLeast(dp(120))
-        scroll.maxHeight = maxScroll
+        // Never reserve a minimum for the messages while the keyboard is open: the input
+        // row must always fit above it (the scroll view also has layout_weight=1 so the
+        // LinearLayout shrinks it, never the composer, when space runs out).
+        val floor = if (imeVisible) dp(48) else dp(120)
+        val minimum = if (imeVisible) 0 else dp(180)
+        if (scroll.minimumHeight != minimum) scroll.minimumHeight = minimum
+        scroll.maxHeight = (maxPanel - fixed).coerceAtLeast(floor)
     }
 
     private fun isPlaceholder(text: String): Boolean {
