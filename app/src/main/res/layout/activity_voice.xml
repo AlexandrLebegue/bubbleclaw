@@ -226,13 +226,23 @@
             android:textSize="14sp"
             android:visibility="invisible" />
 
+        <!-- Mode · conversation title; tap to switch conversation. -->
         <TextView
             android:id="@+id/voice_mode_badge"
-            android:layout_width="match_parent"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="14dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginBottom="8dp"
+            android:background="?attr/selectableItemBackground"
+            android:clickable="true"
+            android:ellipsize="end"
+            android:focusable="true"
             android:gravity="center"
-            android:textColor="#80FFFFFF"
-            android:textSize="11sp" />
+            android:maxLines="1"
+            android:minHeight="36dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:textColor="#99FFFFFF"
+            android:textSize="12sp" />
     </LinearLayout>
 </FrameLayout>

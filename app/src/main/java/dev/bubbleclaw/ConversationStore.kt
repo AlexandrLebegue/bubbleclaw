@@ -21,8 +21,72 @@ object ConversationStore {
         val id: String,
         val title: String,
         val updatedAt: Long,
-        val sessionId: String
-    )
+        val sessionId: String,
+        /** Last visible message, one line (list and switcher previews). */
+        val preview: String = "",
+        /** User and assistant messages, tool traffic and errors excluded. */
+        val messageCount: Int = 0,
+        /** True when the conversation was (partly) spoken in voice mode. */
+        val hasVoice: Boolean = false
+    ) {
+        val isEmpty: Boolean get() = messageCount == 0
+    }
+
+    /** Fills the list-only fields of [meta] from [messages]. */
+    fun summarize(meta: ConversationMeta, messages: List<ChatMessage>): ConversationMeta {
+        val visible = messages.filter { isVisible(it) }
+        return meta.copy(
+            preview = previewOf(visible.lastOrNull()),
+            messageCount = visible.size,
+            hasVoice = visible.any { it.isVoice }
+        )
+    }
+
+    private fun isVisible(message: ChatMessage): Boolean =
+        (message.role == "user" || message.role == "assistant") &&
+            !message.isToolActivity && !message.isError && message.text.isNotBlank()
+
+    /** One line of plain text from a message: markdown marks and line breaks removed. */
+    fun previewOf(message: ChatMessage?, max: Int = 90): String {
+        if (message == null) return ""
+        val plain = message.text
+            .replace(Regex("<think>[\\s\\S]*?(</think>|$)"), " ")
+            .replace(Regex("[*_`#>|]+"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        val clipped = if (plain.length <= max) plain else plain.take(max).trimEnd() + "…"
+        return if (message.role == "assistant") clipped else "Toi : $clipped"
+    }
+
+    /**
+     * Case and accent insensitive filter over title and preview, for the conversation
+     * search field. A blank query keeps everything.
+     */
+    fun filter(conversations: List<ConversationMeta>, query: String): List<ConversationMeta> {
+        val needle = fold(query)
+        if (needle.isBlank()) return conversations
+        val words = needle.split(' ').filter { it.isNotBlank() }
+        return conversations.filter { meta ->
+            val haystack = fold(meta.title + " " + meta.preview)
+            words.all { haystack.contains(it) }
+        }
+    }
+
+    private fun fold(value: String): String =
+        java.text.Normalizer.normalize(value.lowercase(), java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{M}+"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+    /** Renames a saved conversation without touching its messages. */
+    fun rename(context: Context, id: String, title: String) {
+        synchronized(lock) {
+            val target = file(context, id)
+            if (!target.exists()) return
+            val meta = metaOf(target) ?: return
+            save(context, meta.copy(title = title), load(context, id))
+        }
+    }
 
     fun defaultTitle(): String = DEFAULT_TITLE
 
@@ -136,11 +200,19 @@ object ConversationStore {
 
     private fun metaOf(file: File): ConversationMeta? = runCatching {
         val root = JSONObject(file.readText())
-        ConversationMeta(
-            id = root.optString("id").ifBlank { file.nameWithoutExtension },
-            title = root.optString("title").ifBlank { DEFAULT_TITLE },
-            updatedAt = root.optLong("updatedAt", file.lastModified()),
-            sessionId = root.optString("sessionId").ifBlank { AppPrefs.sessionId }
+        val array = root.optJSONArray("messages") ?: JSONArray()
+        val messages = ArrayList<ChatMessage>(array.length())
+        for (i in 0 until array.length()) {
+            array.optJSONObject(i)?.let { messages.add(fromJson(it)) }
+        }
+        summarize(
+            ConversationMeta(
+                id = root.optString("id").ifBlank { file.nameWithoutExtension },
+                title = root.optString("title").ifBlank { DEFAULT_TITLE },
+                updatedAt = root.optLong("updatedAt", file.lastModified()),
+                sessionId = root.optString("sessionId").ifBlank { AppPrefs.sessionId }
+            ),
+            messages
         )
     }.getOrNull()
 

@@ -106,6 +106,7 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
     }
 
     private var renderedCount = -1
+    private var renderedConversationId: String? = null
     private var wasStreaming = false
     private val happyReset = Runnable {
         if (!viewModel.isStreaming) mascot.mood = LobsterMood.Idle
@@ -121,6 +122,15 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
 
     /** Keyboard open: the composer must stay visible above it, messages shrink first. */
     private var imeVisible = false
+    private lateinit var stripScroll: android.widget.HorizontalScrollView
+    private lateinit var stripList: LinearLayout
+    private var stripWanted = false
+    private var stripSignature = ""
+    private var stripVersion = 0
+    private var stripRequest = 0
+    private var reloadPicker: (() -> Unit)? = null
+    /** Reads the conversation files off the main thread (strip and list). */
+    private val listExecutor = Executors.newSingleThreadExecutor()
 
     private val pickAttachment = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) importAttachment(uri)
@@ -156,6 +166,8 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
         headerRow = findViewById(R.id.header_row)
         inputRow = findViewById(R.id.input_row)
         contextCard = findViewById(R.id.context_card)
+        stripScroll = findViewById(R.id.conversation_strip_scroll)
+        stripList = findViewById(R.id.conversation_strip)
         scroll = findViewById(R.id.scroll)
         container = findViewById(R.id.messages_container)
         statusText = findViewById(R.id.status_text)
@@ -224,6 +236,7 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
             val keyboard = insets.isVisible(WindowInsetsCompat.Type.ime())
             val opened = keyboard && !imeVisible
             imeVisible = keyboard
+            updateStripVisibility()
             view.post {
                 updatePanelGeometry()
                 // Keep the latest message in sight right above the field being typed in.
@@ -354,6 +367,7 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
         Diag.log("chat activity destroy")
         cancelDictation()
         sttExecutor.shutdownNow()
+        listExecutor.shutdownNow()
         val rotating = isChangingConfigurations
         runCatching { BubbleService.onChatClosed(this, keepPendingCapture = rotating) }
         runCatching { BubbleService.restoreBubble(restorePosition = !rotating) }
@@ -559,7 +573,11 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
 
     private fun render() {
         val messages = viewModel.messages()
-        if (messages.size != renderedCount) {
+        // Rebuild on a new message, and on a conversation switch even when both threads
+        // have the same number of messages.
+        val conversationId = viewModel.activeConversationId()
+        if (messages.size != renderedCount || conversationId != renderedConversationId) {
+            renderedConversationId = conversationId
             container.removeAllViews()
             if (messages.isEmpty()) addEmptyState()
             for (message in messages) addMessageView(message)
@@ -603,6 +621,7 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
             else View.GONE
 
         conversationTitle.text = "${viewModel.activeConversationTitle()} ▾"
+        refreshStripIfNeeded()
         updateComposerToggles()
         statusText.text = viewModel.status
         statusText.setTextColor(
@@ -816,8 +835,110 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
 
     // endregion
 
+    // region Conversations: switcher strip, list, rename and delete
+
+    /** Rebuilds the strip only when what it shows may have changed (cheap check per render). */
+    private fun refreshStripIfNeeded() {
+        val signature = viewModel.activeConversationId() + "|" +
+            viewModel.activeConversationTitle() + "|" + viewModel.messages().isEmpty() + "|" + stripVersion
+        if (signature == stripSignature) return
+        stripSignature = signature
+        val request = ++stripRequest
+        loadConversations { list -> if (request == stripRequest) buildStrip(list) }
+    }
+
+    /** Reads the conversation list off the main thread and delivers it on the main thread. */
+    private fun loadConversations(done: (List<ConversationStore.ConversationMeta>) -> Unit) {
+        runCatching {
+            listExecutor.execute {
+                val list = runCatching { viewModel.conversations() }.getOrDefault(emptyList())
+                runOnUiThread { if (!isDestroyed) done(list) }
+            }
+        } // Rejected once the panel is being destroyed: nothing to show anymore.
+    }
+
+    private fun buildStrip(conversations: List<ConversationStore.ConversationMeta>) {
+        stripList.removeAllViews()
+        // Nothing to switch to: keep the panel compact.
+        stripWanted = conversations.size > 1
+        updateStripVisibility()
+        if (!stripWanted) return
+        val activeId = viewModel.activeConversationId()
+        var activeChip: View? = null
+        for (conversation in conversations.take(STRIP_MAX)) {
+            val active = conversation.id == activeId
+            val chip = stripChip(chipLabel(conversation), active).apply {
+                contentDescription = conversation.title
+                setOnClickListener { switchTo(conversation) }
+                setOnLongClickListener {
+                    showConversationOptions(conversation, onChanged = null)
+                    true
+                }
+            }
+            stripList.addView(chip)
+            if (active) activeChip = chip
+        }
+        stripList.addView(
+            stripChip(getString(R.string.chat_conversation_all), active = false).apply {
+                contentDescription = getString(R.string.chat_conversation_all_description)
+                setOnClickListener { showConversationPicker() }
+            }
+        )
+        val target = activeChip
+        stripScroll.post {
+            if (target == null) {
+                stripScroll.scrollTo(0, 0)
+            } else {
+                // Keep the active chip in sight, slightly inset from the left edge.
+                stripScroll.smoothScrollTo(maxOf(0, target.left - dp(24)), 0)
+            }
+        }
+    }
+
+    private fun chipLabel(conversation: ConversationStore.ConversationMeta): String =
+        (if (conversation.hasVoice) "🎙 " else "") + conversation.title
+
+    private fun stripChip(label: String, active: Boolean): TextView = TextView(this).apply {
+        text = label
+        textSize = 13f
+        maxLines = 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        maxWidth = dp(170)
+        gravity = Gravity.CENTER
+        minHeight = dp(34)
+        setPadding(dp(12), dp(6), dp(12), dp(6))
+        isClickable = true
+        isFocusable = true
+        isSelected = active
+        setBackgroundResource(if (active) R.drawable.bg_composer_toggle_on else R.drawable.bg_composer_toggle_off)
+        setTextColor(
+            ContextCompat.getColor(this@ChatActivity, if (active) R.color.coral_light else R.color.text_primary)
+        )
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { marginEnd = dp(6) }
+    }
+
+    private fun updateStripVisibility() {
+        // While typing the strip folds away: the field and the last messages matter more.
+        val visibility = if (stripWanted && !imeVisible) View.VISIBLE else View.GONE
+        if (stripScroll.visibility != visibility) stripScroll.visibility = visibility
+    }
+
+    private fun switchTo(conversation: ConversationStore.ConversationMeta) {
+        if (conversation.id == viewModel.activeConversationId()) return
+        cancelDictation()
+        viewModel.switchConversation(conversation.id)
+        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun invalidateConversationList() {
+        stripVersion++
+        refreshStripIfNeeded()
+    }
+
     private fun showConversationPicker() {
-        val conversations = viewModel.conversations()
         val dialog = Dialog(this, R.style.Theme_BubbleClaw_Dialog)
         val view = layoutInflater.inflate(R.layout.dialog_conversations, null)
         dialog.setContentView(view)
@@ -828,108 +949,213 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
             ViewGroup.LayoutParams.WRAP_CONTENT
         )
 
-        val scroll = view.findViewById<MaxHeightScrollView>(R.id.conversation_scroll)
-        scroll.maxHeight = (resources.displayMetrics.heightPixels * 0.5f).toInt()
+        val scrollView = view.findViewById<MaxHeightScrollView>(R.id.conversation_scroll)
+        scrollView.maxHeight = (resources.displayMetrics.heightPixels * 0.5f).toInt()
         val list = view.findViewById<LinearLayout>(R.id.conversation_list)
-        val dateFormat = SimpleDateFormat("dd/MM HH:mm", Locale.FRANCE)
-        conversations.forEachIndexed { index, conversation ->
-            val active = conversation.id == viewModel.activeConversationId()
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(6), dp(11), dp(6), dp(11))
-                isClickable = true
-                isFocusable = true
-                setBackgroundResource(selectableItemBackground())
-            }
-            row.addView(
-                TextView(this).apply {
-                    text = if (active) "✓" else ""
-                    width = dp(26)
-                    setTextColor(ContextCompat.getColor(this@ChatActivity, R.color.coral_light))
-                    textSize = 16f
-                    gravity = Gravity.CENTER
-                }
-            )
-            val labels = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            labels.addView(
-                TextView(this).apply {
-                    text = conversation.title
-                    setTextColor(
-                        ContextCompat.getColor(
-                            this@ChatActivity,
-                            if (active) R.color.coral_light else R.color.text_primary
-                        )
+        val search = view.findViewById<EditText>(R.id.conversation_search)
+        val noResult = view.findViewById<TextView>(R.id.conversation_no_result)
+        var all = emptyList<ConversationStore.ConversationMeta>()
+
+        fun fill() {
+            list.removeAllViews()
+            val shown = ConversationStore.filter(all, search.text.toString())
+            noResult.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
+            val now = System.currentTimeMillis()
+            shown.forEachIndexed { index, conversation ->
+                list.addView(conversationRow(conversation, now, dialog) { reload() })
+                if (index < shown.lastIndex) {
+                    list.addView(
+                        View(this).apply {
+                            setBackgroundColor(ContextCompat.getColor(this@ChatActivity, R.color.panel_high))
+                            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1))
+                        }
                     )
-                    textSize = 15f
-                    maxLines = 2
-                    ellipsize = android.text.TextUtils.TruncateAt.END
                 }
-            )
-            labels.addView(
-                TextView(this).apply {
-                    text = dateFormat.format(Date(conversation.updatedAt))
-                    setTextColor(ContextCompat.getColor(this@ChatActivity, R.color.text_secondary))
-                    textSize = 11f
-                }
-            )
-            row.addView(labels)
-            row.addView(
-                ImageButton(this).apply {
-                    setImageResource(R.drawable.ic_delete)
-                    imageTintList = android.content.res.ColorStateList.valueOf(
-                        ContextCompat.getColor(this@ChatActivity, R.color.text_secondary)
-                    )
-                    setBackgroundResource(selectableItemBackground())
-                    contentDescription = getString(
-                        R.string.chat_delete_conversation_named,
-                        conversation.title
-                    )
-                    layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
-                    setPadding(dp(10), dp(10), dp(10), dp(10))
-                    setOnClickListener {
-                        AlertDialog.Builder(this@ChatActivity)
-                            .setMessage(R.string.chat_delete_confirm)
-                            .setNegativeButton(R.string.chat_delete_no, null)
-                            .setPositiveButton(R.string.chat_delete_yes) { _, _ ->
-                                viewModel.deleteConversation(conversation.id)
-                                dialog.dismiss()
-                                showConversationPicker()
-                            }
-                            .show()
-                    }
-                }
-            )
-            row.setOnClickListener {
-                viewModel.switchConversation(conversation.id)
-                dialog.dismiss()
-            }
-            list.addView(row)
-            if (index < conversations.lastIndex) {
-                list.addView(
-                    View(this).apply {
-                        setBackgroundColor(ContextCompat.getColor(this@ChatActivity, R.color.panel_high))
-                        layoutParams = LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.MATCH_PARENT,
-                            dp(1)
-                        )
-                    }
-                )
             }
         }
+        reloadPicker = {
+            loadConversations { loaded ->
+                if (dialog.isShowing) {
+                    all = loaded
+                    // Search only helps once the list gets long.
+                    if (loaded.size > SEARCH_FROM) search.visibility = View.VISIBLE
+                    fill()
+                }
+            }
+        }
+        search.doAfterTextChanged { fill() }
+        dialog.setOnDismissListener { reloadPicker = null }
 
         view.findViewById<TextView>(R.id.conversation_dialog_close)
             .setOnClickListener { dialog.dismiss() }
         view.findViewById<com.google.android.material.button.MaterialButton>(R.id.conversation_new_button)
             .setOnClickListener {
+                cancelDictation()
                 viewModel.newConversation()
                 dialog.dismiss()
             }
         dialog.show()
+        reload()
     }
+
+    private fun reload() {
+        reloadPicker?.invoke()
+    }
+
+    private fun conversationRow(
+        conversation: ConversationStore.ConversationMeta,
+        now: Long,
+        dialog: Dialog,
+        onChanged: () -> Unit
+    ): View {
+        val active = conversation.id == viewModel.activeConversationId()
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(6), dp(10), dp(0), dp(10))
+            isClickable = true
+            isFocusable = true
+            setBackgroundResource(selectableItemBackground())
+        }
+        row.addView(
+            TextView(this).apply {
+                text = if (active) "✓" else if (conversation.hasVoice) "🎙" else ""
+                width = dp(26)
+                setTextColor(ContextCompat.getColor(this@ChatActivity, R.color.coral_light))
+                textSize = if (active) 16f else 13f
+                gravity = Gravity.CENTER
+            }
+        )
+        val labels = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val titleLine = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        titleLine.addView(
+            TextView(this).apply {
+                text = conversation.title
+                setTextColor(
+                    ContextCompat.getColor(this@ChatActivity, if (active) R.color.coral_light else R.color.text_primary)
+                )
+                textSize = 15f
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+        )
+        titleLine.addView(
+            TextView(this).apply {
+                text = RelativeTime.format(conversation.updatedAt, now)
+                setTextColor(ContextCompat.getColor(this@ChatActivity, R.color.text_secondary))
+                textSize = 11f
+                setPadding(dp(8), 0, 0, 0)
+            }
+        )
+        labels.addView(titleLine)
+        labels.addView(
+            TextView(this).apply {
+                text = conversation.preview.ifBlank { getString(R.string.chat_conversation_empty_preview) }
+                setTextColor(ContextCompat.getColor(this@ChatActivity, R.color.text_secondary))
+                textSize = 12.5f
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(0, dp(2), 0, 0)
+            }
+        )
+        row.addView(labels)
+        row.addView(
+            TextView(this).apply {
+                text = "⋮"
+                textSize = 20f
+                gravity = Gravity.CENTER
+                setTextColor(ContextCompat.getColor(this@ChatActivity, R.color.text_secondary))
+                setBackgroundResource(selectableItemBackground())
+                contentDescription = getString(R.string.chat_conversation_options, conversation.title)
+                layoutParams = LinearLayout.LayoutParams(dp(40), dp(44))
+                setOnClickListener { showConversationOptions(conversation, onChanged) }
+            }
+        )
+        row.setOnClickListener {
+            switchTo(conversation)
+            dialog.dismiss()
+        }
+        row.setOnLongClickListener {
+            showConversationOptions(conversation, onChanged)
+            true
+        }
+        return row
+    }
+
+    /** Rename / delete menu, shared by the strip (long press) and the full list (⋮). */
+    private fun showConversationOptions(
+        conversation: ConversationStore.ConversationMeta,
+        onChanged: (() -> Unit)?
+    ) {
+        val items = arrayOf(getString(R.string.chat_conversation_rename), getString(R.string.chat_delete_conversation))
+        AlertDialog.Builder(this)
+            .setTitle(conversation.title)
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> showRenameDialog(conversation, onChanged)
+                    1 -> confirmDelete(conversation, onChanged)
+                }
+            }
+            .show()
+    }
+
+    private fun showRenameDialog(
+        conversation: ConversationStore.ConversationMeta,
+        onChanged: (() -> Unit)?
+    ) {
+        val field = EditText(this).apply {
+            setText(conversation.title)
+            setSelectAllOnFocus(true)
+            isSingleLine = true
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
+        val frame = FrameLayout(this).apply {
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(field)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.chat_conversation_rename_title)
+            .setView(frame)
+            .setNegativeButton(R.string.chat_delete_no, null)
+            .setPositiveButton(R.string.chat_conversation_rename_ok) { _, _ ->
+                viewModel.renameConversation(conversation.id, field.text.toString()) {
+                    if (!isDestroyed) {
+                        invalidateConversationList()
+                        onChanged?.invoke()
+                    }
+                }
+            }
+            .create()
+        dialog.setOnShowListener {
+            field.requestFocus()
+            dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        }
+        dialog.show()
+    }
+
+    private fun confirmDelete(
+        conversation: ConversationStore.ConversationMeta,
+        onChanged: (() -> Unit)?
+    ) {
+        AlertDialog.Builder(this)
+            .setMessage(R.string.chat_delete_confirm)
+            .setNegativeButton(R.string.chat_delete_no, null)
+            .setPositiveButton(R.string.chat_delete_yes) { _, _ ->
+                viewModel.deleteConversation(conversation.id)
+                invalidateConversationList()
+                onChanged?.invoke()
+            }
+            .show()
+    }
+
+    // endregion
 
     private fun selectableItemBackground(): Int {
         val typed = android.util.TypedValue()
@@ -1214,12 +1440,13 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
             (available - dp(88) - dp(16)).coerceAtLeast(dp(120))
         )
         // While typing on a small screen, fold the context card (📷 stays in the header).
-        val withoutCard = maxPanel - headerRow.measuredHeight - inputRow.measuredHeight
+        val stripHeight = if (stripScroll.visibility == View.VISIBLE) stripScroll.measuredHeight else 0
+        val withoutCard = maxPanel - headerRow.measuredHeight - stripHeight - inputRow.measuredHeight
         val showCard = !imeVisible || withoutCard - contextCard.measuredHeight >= dp(140)
         val cardVisibility = if (showCard) View.VISIBLE else View.GONE
         if (contextCard.visibility != cardVisibility) contextCard.post { contextCard.visibility = cardVisibility }
         val contextHeight = if (showCard) contextCard.measuredHeight else 0
-        val fixed = headerRow.measuredHeight + contextHeight + inputRow.measuredHeight
+        val fixed = headerRow.measuredHeight + stripHeight + contextHeight + inputRow.measuredHeight
         // Never reserve a minimum for the messages while the keyboard is open: the input
         // row must always fit above it (the scroll view also has layout_weight=1 so the
         // LinearLayout shrinks it, never the composer, when space runs out).
@@ -1241,5 +1468,9 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
 
     private companion object {
         const val REQUEST_DICTATION = 4108
+        /** Conversations shown in the strip; the full list is one tap away. */
+        const val STRIP_MAX = 12
+        /** The search field appears once the list is longer than this. */
+        const val SEARCH_FROM = 5
     }
 }

@@ -106,6 +106,7 @@ class SettingsActivity : AppCompatActivity() {
         renderSessionChoices()
 
         bindVoiceSettings()
+        renderVoiceChoices()
 
         testResult = findViewById(R.id.test_result)
         testButton = findViewById(R.id.test_button)
@@ -276,16 +277,51 @@ class SettingsActivity : AppCompatActivity() {
 
     /** Chips: every opening / 5 / 10 / 30 min / never (see SessionPolicy). */
     private fun renderSessionChoices() {
-        val container = findViewById<LinearLayout>(R.id.session_choices)
+        renderChoices(
+            R.id.session_choices,
+            SessionPolicy.CHOICES.map { choice ->
+                choice to when (choice) {
+                    SessionPolicy.EVERY_OPENING -> getString(R.string.settings_new_session_every)
+                    SessionPolicy.NEVER -> getString(R.string.settings_new_session_never)
+                    else -> getString(R.string.settings_new_session_minutes, choice)
+                }
+            },
+            AppPrefs.newSessionAfterMinutes
+        ) { AppPrefs.newSessionAfterMinutes = it }
+    }
+
+    private fun renderVoiceChoices() {
+        renderChoices(
+            R.id.voice_length_choices,
+            listOf(
+                VoiceMode.Length.Brief to getString(R.string.settings_voice_length_brief),
+                VoiceMode.Length.Normal to getString(R.string.settings_voice_length_normal),
+                VoiceMode.Length.Detailed to getString(R.string.settings_voice_length_detailed)
+            ),
+            AppPrefs.voiceAnswerLength
+        ) { AppPrefs.voiceAnswerLength = it }
+        renderChoices(
+            R.id.voice_silence_choices,
+            SilenceDetector.END_SILENCE_CHOICES.map { ms ->
+                ms to if (ms <= 0) {
+                    getString(R.string.settings_voice_end_silence_manual)
+                } else {
+                    getString(R.string.settings_voice_end_silence_seconds, formatSeconds(ms))
+                }
+            },
+            AppPrefs.voiceEndSilenceMs
+        ) { AppPrefs.voiceEndSilenceMs = it }
+    }
+
+    private fun formatSeconds(ms: Int): String =
+        if (ms % 1000 == 0) (ms / 1000).toString() else String.format(java.util.Locale.FRANCE, "%.1f", ms / 1000f)
+
+    /** Row of pill choices; the selected one is highlighted and tapping one saves it. */
+    private fun <T> renderChoices(containerId: Int, choices: List<Pair<T, String>>, selected: T, onPick: (T) -> Unit) {
+        val container = findViewById<LinearLayout>(containerId)
         container.removeAllViews()
-        val selected = AppPrefs.newSessionAfterMinutes
-        for (choice in SessionPolicy.CHOICES) {
+        for ((choice, label) in choices) {
             val active = choice == selected
-            val label = when (choice) {
-                SessionPolicy.EVERY_OPENING -> getString(R.string.settings_new_session_every)
-                SessionPolicy.NEVER -> getString(R.string.settings_new_session_never)
-                else -> getString(R.string.settings_new_session_minutes, choice)
-            }
             container.addView(
                 TextView(this).apply {
                     text = label
@@ -308,8 +344,8 @@ class SettingsActivity : AppCompatActivity() {
                         LinearLayout.LayoutParams.WRAP_CONTENT
                     ).apply { marginEnd = dp(8) }
                     setOnClickListener {
-                        AppPrefs.newSessionAfterMinutes = choice
-                        renderSessionChoices()
+                        onPick(choice)
+                        renderChoices(containerId, choices, choice, onPick)
                     }
                 }
             )

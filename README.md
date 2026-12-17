@@ -96,11 +96,16 @@ contexte de ce que tu regardais, puis discute avec ton agent.
   sur un thread limité à 2,5 s. La trace ne part que vers l'URL configurée.
 - **Conversations multiples** : chaque fil est enregistré dans
   `filesDir/conversations/<id>.json` (écriture atomique), avec son titre, sa
-  date et son identifiant de session. Le titre de la conversation est cliquable
-  dans l'en-tête pour ouvrir une carte de sélection custom (lignes avec titre,
-  date, coche de conversation active, bouton supprimer avec confirmation) ; le
-  bouton `+` lance une nouvelle conversation. Le sélecteur permet de basculer
-  sans perdre le fil courant ; supprimer la conversation active bascule
+  date et son identifiant de session. **Bandeau de conversations (0.26)** : sous
+  l'en-tête, les 12 conversations les plus récentes sont des pastilles (🎙 pour
+  celles passées en vocal, l'active en corail) : un tap bascule, un appui long
+  propose Renommer / Supprimer, « Toutes › » ouvre la liste complète. Le
+  bandeau se replie pendant la saisie. La liste complète (aussi via le titre de
+  l'en-tête) montre titre, aperçu du dernier message, date relative (« il y a
+  5 min », « hier 18:40 »), un menu ⋮ Renommer / Supprimer, et une recherche
+  (insensible aux accents) dès plus de 5 conversations. Une conversation
+  ouverte mais jamais utilisée disparaît quand on la quitte. Le bouton `+`
+  lance une nouvelle conversation ; supprimer la conversation active bascule
   automatiquement sur la plus récente, ou en crée une vide s'il n'en reste plus.
 - **Session par conversation** : chaque conversation garde son propre champ
   `user` côté gateway, donc deux fils ne se mélangent pas. Le bouton
@@ -137,7 +142,8 @@ contexte de ce que tu regardais, puis discute avec ton agent.
 - **Conversation vocale (0.21)** : appui long sur la bulle (voir ci-dessus),
   raccourci d'app (appui long sur l'icône) ou bouton de l'écran
   principal. Gros bouton micro : **tap pour parler**, tap pour envoyer (la fin
-  de parole est aussi détectée automatiquement, 30 s maximum). États visibles
+  de parole est aussi détectée automatiquement après un silence réglable,
+  2,5 s par défaut, 2 min maximum). États visibles
   Écoute / Réflexion / Réponse, transcription affichée. Le son est enregistré en
   WAV 16 kHz mono (`AudioRecord`), transcrit par **Speaches** en local
   (`/v1/audio/transcriptions`, faster-whisper), envoyé au gateway dans la
@@ -157,11 +163,18 @@ contexte de ce que tu regardais, puis discute avec ton agent.
   qui suivent le volume réel de la réponse lue (enveloppe du WAV synchronisée
   sur `MediaPlayer`), lueur ondulante pendant la réflexion. Statut en pastille
   « verre » avec le homard, réponse en grand texte blanc, boutons ronds en
-  verre (fermer, micro, réglages), entrée et sortie animées.
+  verre (fermer, micro, réglages), entrée et sortie animées. En bas, la ligne
+  « mode · conversation ▾ » ouvre un menu pour reprendre une conversation
+  récente ou en commencer une nouvelle sans quitter le vocal.
+- **Détection de fin de parole (0.26)** : le niveau de bruit ambiant est
+  appris avant que tu parles puis figé (plafonné), et une fois la parole
+  détectée un seuil plus bas garde les fins de mots et passages calmes : la
+  phrase n'est plus coupée au milieu.
 - **Tours vocaux légers** : même session et même fil que le chat (messages
-  marqués 🎙), mais **sans** capture, digest, image ni outils ; seuls les 8
-  derniers messages texte partent, avec une consigne « 1–2 phrases, sans
-  markdown » et `max_completion_tokens: 150`.
+  marqués 🎙), mais **sans** capture, digest, image ni outils ; seuls les 16
+  derniers messages texte partent, avec une consigne orale sans markdown dont
+  la longueur est réglable : Courtes (1–2 phrases, 250 tokens), Normales
+  (3–6 phrases, 700 tokens, défaut) ou Détaillées (1500 tokens).
 - **Mascotte dessinée au Canvas** : `LobsterView` (idle qui flotte et cligne des
   yeux, réflexion avec pinces qui tapotent, joie avec yeux `^ ^`) et
   `LobsterBubbleView` (badge circulaire, halo pulsé, pastille verte). Le homard
@@ -224,6 +237,8 @@ Bloc **Voix** :
 | Voix | `upmc` | Champ `voice`, réponse en WAV. |
 | Lire les réponses à voix haute | on | Off : la réponse s'affiche seulement. |
 | Mode conversation automatique | on | Réécoute automatiquement après la réponse. |
+| Longueur des réponses vocales | Normales | Courtes, Normales ou Détaillées (consigne + plafond de tokens). |
+| Arrêter d'écouter après un silence de | 2,5 s | 1,5 s, 2,5 s, 4 s ou Jamais (tap pour envoyer) ; vaut aussi pour la dictée. |
 
 **Tester la voix** synthétise une phrase puis la retranscrit et affiche les
 durées mesurées.
@@ -313,7 +328,8 @@ app/src/main/java/dev/bubbleclaw/
   VoiceOrbView.kt         gros bouton micro en verre animé (niveau, réflexion, réponse)
   VoiceWaveView.kt        aurore de vagues façon assistant système (micro / voix de l'IA)
   SpeachesClient.kt       STT multipart + TTS WAV (HttpURLConnection, annulable)
-  VoiceMode.kt            historique voix, consigne courte, détecteur de silence, WAV
+  VoiceMode.kt            historique voix, longueur des réponses, détecteur de silence, WAV
+  RelativeTime.kt         dates relatives de la liste des conversations
   VoiceText.kt            nettoyage markdown + découpage en phrases du flux
   SessionPolicy.kt        règle « nouvelle conversation après une pause »
 ```

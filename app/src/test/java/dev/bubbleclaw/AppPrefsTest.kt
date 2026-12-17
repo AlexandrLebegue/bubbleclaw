@@ -73,4 +73,15 @@ class AppPrefsTest {
         AppPrefs.newSessionAfterMinutes = SessionPolicy.NEVER
         assertEquals(SessionPolicy.NEVER, AppPrefs.newSessionAfterMinutes)
     }
+
+    @Test
+    fun voiceLengthAndSilenceDefaultsAndPersistence() {
+        assertEquals(VoiceMode.Length.Normal, AppPrefs.voiceAnswerLength)
+        assertEquals(SilenceDetector.DEFAULT_END_SILENCE_MS, AppPrefs.voiceEndSilenceMs)
+        AppPrefs.voiceAnswerLength = VoiceMode.Length.Detailed
+        AppPrefs.voiceEndSilenceMs = 0
+        assertEquals(VoiceMode.Length.Detailed, AppPrefs.voiceAnswerLength)
+        assertEquals("detailed", store.values["voiceAnswerLength"])
+        assertEquals(0, AppPrefs.voiceEndSilenceMs)
+    }
 }

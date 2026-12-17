@@ -5,21 +5,49 @@ import org.json.JSONArray
 /**
  * Request shaping for voice turns. Voice turns share the active conversation (same
  * session, same persisted thread) but send a lean, text-only history: no screenshot,
- * no screen digest, no tool traffic, and a short-answer instruction.
+ * no screen digest, no tool traffic, and a spoken-answer instruction whose length is a
+ * user setting ([Length]).
  */
 object VoiceMode {
 
     /** Number of history messages (user + assistant) sent with a voice turn. */
-    const val MAX_HISTORY = 8
+    const val MAX_HISTORY = 16
 
-    /** Hard cap for spoken answers; 1–2 sentences fit comfortably. */
-    const val MAX_COMPLETION_TOKENS = 150
+    /**
+     * How long spoken answers may be. The token cap is generous on purpose: reasoning
+     * models may spend part of it before the first spoken word.
+     */
+    enum class Length(val key: String, val maxTokens: Int, private val instruction: String) {
+        Brief("brief", 250, "en une ou deux phrases courtes et naturelles"),
+        Normal(
+            "normal",
+            700,
+            "de façon naturelle et complète, comme à l'oral : en général trois à six phrases, " +
+                "davantage si la question le demande"
+        ),
+        Detailed(
+            "detailed",
+            1500,
+            "de façon détaillée, comme une vraie explication à l'oral : développe autant que la " +
+                "question le mérite, avec un exemple si c'est utile"
+        );
 
-    const val SYSTEM_PROMPT =
-        "Mode conversation vocale : ta réponse sera lue à voix haute. Réponds en français, " +
-            "en une ou deux phrases courtes et naturelles, sans markdown, sans liste, sans emoji, " +
-            "sans code ni lien. Si une réponse longue serait nécessaire, résume l'essentiel et " +
-            "propose de détailler dans le chat."
+        fun systemPrompt(): String {
+            val base = "Mode conversation vocale : ta réponse sera lue à voix haute. Réponds en français, " +
+                "$instruction. Pas de markdown, pas de liste à puces, pas d'emoji, pas de code ni de " +
+                "lien : enchaîne les idées avec des phrases complètes."
+            return if (this == Brief) {
+                "$base Si une réponse longue serait nécessaire, résume l'essentiel et propose de détailler dans le chat."
+            } else {
+                base
+            }
+        }
+
+        companion object {
+            val DEFAULT = Normal
+            fun fromKey(key: String?): Length = values().firstOrNull { it.key == key } ?: DEFAULT
+        }
+    }
 
     /**
      * Keeps only plain text exchanges from [messages], newest [max] of them, starting on
@@ -43,12 +71,15 @@ object VoiceMode {
     }
 
     /** System instruction followed by the filtered history. */
-    fun wireMessages(messages: List<ChatMessage>, max: Int = MAX_HISTORY): List<ChatMessage> =
-        listOf(ChatMessage.system(SYSTEM_PROMPT)) + history(messages, max)
+    fun wireMessages(
+        messages: List<ChatMessage>,
+        length: Length = Length.DEFAULT,
+        max: Int = MAX_HISTORY
+    ): List<ChatMessage> = listOf(ChatMessage.system(length.systemPrompt())) + history(messages, max)
 
-    fun toWire(messages: List<ChatMessage>, max: Int = MAX_HISTORY): JSONArray {
+    fun toWire(messages: List<ChatMessage>, length: Length = Length.DEFAULT, max: Int = MAX_HISTORY): JSONArray {
         val array = JSONArray()
-        for (message in wireMessages(messages, max)) array.put(message.toWireJson())
+        for (message in wireMessages(messages, length, max)) array.put(message.toWireJson())
         return array
     }
 }
@@ -57,16 +88,30 @@ object VoiceMode {
  * Energy based end-of-speech detector fed with one RMS value per audio frame. It only
  * decides when to stop recording; it never discards audio, so a too-quiet microphone
  * degrades into "tap to stop" rather than losing speech.
+ *
+ * The background level is learnt only before the user starts talking, then frozen:
+ * learning it during speech made the soft parts of the voice raise the threshold until
+ * normal speech counted as silence (the recording stopped mid-sentence). Once speech
+ * started, a lower "release" threshold keeps soft word endings and quiet passages from
+ * counting as silence. [endSilenceMs] <= 0 disables the automatic stop (tap to stop).
  */
 class SilenceDetector(
     private val frameMs: Int = 50,
     private val minSpeechMs: Int = 200,
-    private val endSilenceMs: Int = 1600,
-    private val noSpeechTimeoutMs: Int = 10_000,
+    private val endSilenceMs: Int = DEFAULT_END_SILENCE_MS,
+    private val noSpeechTimeoutMs: Int = 15_000,
     private val absoluteThreshold: Double = 600.0,
-    private val noiseFactor: Double = 3.0
+    private val noiseFactor: Double = 3.0,
+    private val maxNoiseThreshold: Double = 2_500.0,
+    private val releaseRatio: Double = 0.6
 ) {
     enum class Decision { Continue, EndOfSpeech, NoSpeech }
+
+    companion object {
+        const val DEFAULT_END_SILENCE_MS = 2_500
+        /** Choices offered in the settings; 0 = only stop on tap. */
+        val END_SILENCE_CHOICES = listOf(1_500, 2_500, 4_000, 0)
+    }
 
     var speechDetected = false
         private set
@@ -78,25 +123,32 @@ class SilenceDetector(
     private var silenceMs = 0
     private var elapsedMs = 0
 
-    fun threshold(): Double = maxOf(absoluteThreshold, if (noiseFloor > 0) noiseFloor * noiseFactor else 0.0)
+    /** Level above which a frame starts counting as speech. */
+    fun threshold(): Double {
+        val noise = if (noiseFloor > 0) minOf(noiseFloor * noiseFactor, maxNoiseThreshold) else 0.0
+        return maxOf(absoluteThreshold, noise)
+    }
 
     fun feed(rms: Double): Decision {
         elapsedMs += frameMs
         if (rms > peakRms) peakRms = rms
-        val loud = rms > threshold()
+        val limit = if (speechDetected) threshold() * releaseRatio else threshold()
+        val loud = rms > limit
         if (loud) {
             voicedMs += frameMs
             silenceMs = 0
             if (voicedMs >= minSpeechMs) speechDetected = true
         } else {
             silenceMs += frameMs
-            if (!speechDetected) voicedMs = maxOf(0, voicedMs - frameMs)
-            // Track the background level only on quiet frames.
-            noiseFloor = if (noiseFloor < 0) rms else noiseFloor * 0.95 + rms * 0.05
+            if (!speechDetected) {
+                voicedMs = maxOf(0, voicedMs - frameMs)
+                // Track the background level only while waiting for the user to speak.
+                noiseFloor = if (noiseFloor < 0) rms else noiseFloor * 0.95 + rms * 0.05
+            }
         }
         return when {
-            speechDetected && silenceMs >= endSilenceMs -> Decision.EndOfSpeech
-            !speechDetected && elapsedMs >= noSpeechTimeoutMs -> Decision.NoSpeech
+            endSilenceMs > 0 && speechDetected && silenceMs >= endSilenceMs -> Decision.EndOfSpeech
+            endSilenceMs > 0 && !speechDetected && elapsedMs >= noSpeechTimeoutMs -> Decision.NoSpeech
             else -> Decision.Continue
         }
     }

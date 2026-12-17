@@ -76,6 +76,56 @@ class VoiceAudioTest {
         assertTrue(detector.threshold() > 1400.0)
     }
 
+    @Test
+    fun softSpeechAfterTheStartDoesNotEndTheRecording() {
+        // Regression: quiet syllables used to count as silence and cut the sentence.
+        val detector = SilenceDetector(frameMs = 50, endSilenceMs = 1600)
+        repeat(10) { detector.feed(100.0) }
+        repeat(10) { detector.feed(3000.0) }
+        assertTrue(detector.speechDetected)
+        repeat(60) { assertEquals(SilenceDetector.Decision.Continue, detector.feed(450.0)) }
+    }
+
+    @Test
+    fun thresholdDoesNotClimbWhileTheUserTalks() {
+        val detector = SilenceDetector(frameMs = 50)
+        repeat(10) { detector.feed(150.0) }
+        val before = detector.threshold()
+        repeat(10) { detector.feed(4000.0) }
+        // Pauses between words, louder than the room but quieter than the voice.
+        repeat(200) { detector.feed(if (it % 4 == 0) 4000.0 else 300.0) }
+        assertEquals(before, detector.threshold(), 0.001)
+    }
+
+    @Test
+    fun noisyRoomThresholdIsCapped() {
+        val detector = SilenceDetector(maxNoiseThreshold = 2500.0)
+        // The room gets noisier before the user talks (TV, car…).
+        repeat(20) { detector.feed(500.0) }
+        repeat(120) { detector.feed(1200.0) }
+        assertEquals(2500.0, detector.threshold(), 0.001)
+        assertFalse(detector.speechDetected)
+    }
+
+    @Test
+    fun manualModeNeverStopsOnItsOwn() {
+        val detector = SilenceDetector(frameMs = 50, endSilenceMs = 0, noSpeechTimeoutMs = 1000)
+        repeat(100) { assertEquals(SilenceDetector.Decision.Continue, detector.feed(100.0)) }
+        repeat(10) { detector.feed(4000.0) }
+        repeat(400) { assertEquals(SilenceDetector.Decision.Continue, detector.feed(100.0)) }
+    }
+
+    @Test
+    fun defaultWaitsLongerThanBeforeAfterTheLastWord() {
+        val detector = SilenceDetector(frameMs = 50)
+        repeat(10) { detector.feed(100.0) }
+        repeat(10) { detector.feed(4000.0) }
+        var frames = 0
+        while (detector.feed(100.0) == SilenceDetector.Decision.Continue && frames < 1000) frames++
+        assertEquals(SilenceDetector.DEFAULT_END_SILENCE_MS / 50, frames + 1)
+        assertTrue(SilenceDetector.DEFAULT_END_SILENCE_MS > 1600)
+    }
+
     private fun wav(sampleRate: Int, samples: ShortArray, dataSizeOverride: Int? = null): ByteArray {
         val data = ByteArray(samples.size * 2)
         samples.forEachIndexed { i, v ->

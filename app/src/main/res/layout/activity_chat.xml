@@ -136,6 +136,28 @@
                 android:textSize="19sp" />
         </LinearLayout>
 
+        <!-- Recent conversations, one tap to switch (filled from ChatActivity). -->
+        <HorizontalScrollView
+            android:id="@+id/conversation_strip_scroll"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:clipToPadding="false"
+            android:fadingEdgeLength="20dp"
+            android:overScrollMode="never"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:paddingBottom="8dp"
+            android:requiresFadingEdge="horizontal"
+            android:scrollbars="none"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:id="@+id/conversation_strip"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
+
         <LinearLayout
             android:id="@+id/context_card"
             android:layout_width="match_parent"

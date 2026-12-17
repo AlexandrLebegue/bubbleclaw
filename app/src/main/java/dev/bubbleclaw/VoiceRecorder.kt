@@ -16,7 +16,12 @@ import java.io.RandomAccessFile
  * [stop] (tap), on end of speech, when nothing is said for a while or after [MAX_DURATION_MS].
  * Every callback is delivered on the main thread and never after [cancel].
  */
-class VoiceRecorder(private val directory: File, private val listener: Listener) {
+class VoiceRecorder(
+    private val directory: File,
+    private val listener: Listener,
+    /** Silence that ends the recording, 0 = only [stop] (tap) or the maximum duration. */
+    private val endSilenceMs: Int = AppPrefs.voiceEndSilenceMs
+) {
 
     interface Listener {
         /** Input level 0..1 for the UI, about 20 times per second. */
@@ -37,7 +42,8 @@ class VoiceRecorder(private val directory: File, private val listener: Listener)
 
     companion object {
         const val SAMPLE_RATE = 16_000
-        const val MAX_DURATION_MS = 30_000L
+        /** Long questions and dictations fit; 2 min of 16 kHz mono is about 3.8 MB. */
+        const val MAX_DURATION_MS = 120_000L
         private const val FRAME_MS = 50
         const val MIC_BUSY =
             "Micro indisponible : il est peut-être utilisé par un appel ou une autre app."
@@ -113,7 +119,7 @@ class VoiceRecorder(private val directory: File, private val listener: Listener)
             postError(MIC_BUSY)
             return
         }
-        val detector = SilenceDetector(frameMs = FRAME_MS)
+        val detector = SilenceDetector(frameMs = FRAME_MS, endSilenceMs = endSilenceMs)
         var dataBytes = 0
         var failure: String? = null
         var reason = EndReason.Tap

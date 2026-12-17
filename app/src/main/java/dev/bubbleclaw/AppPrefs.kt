@@ -149,6 +149,16 @@ object AppPrefs {
         get() = prefs.getBoolean("dictationAutoSend", true)
         set(value) = prefs.edit().putBoolean("dictationAutoSend", value).apply()
 
+    /** Spoken answer length, see [VoiceMode.Length]. */
+    var voiceAnswerLength: VoiceMode.Length
+        get() = VoiceMode.Length.fromKey(prefs.getString("voiceAnswerLength", null))
+        set(value) = prefs.edit().putString("voiceAnswerLength", value.key).apply()
+
+    /** Silence that ends listening (voice mode and dictation), 0 = only stop on tap. */
+    var voiceEndSilenceMs: Int
+        get() = prefs.getInt("voiceEndSilenceMs", SilenceDetector.DEFAULT_END_SILENCE_MS)
+        set(value) = prefs.edit().putInt("voiceEndSilenceMs", value).apply()
+
     /** See [SessionPolicy]: 0 = every opening, -1 = never, otherwise idle minutes. */
     var newSessionAfterMinutes: Int
         get() = prefs.getInt("newSessionAfterMinutes", SessionPolicy.DEFAULT_MINUTES)

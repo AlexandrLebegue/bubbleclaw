@@ -170,14 +170,21 @@ conversation, then the permission checklist. Launcher icon and splash use the lo
   « Réessayer »). Tap while thinking/speaking = barge-in (stop TTS, stop the turn keeping the
   partial answer, listen again). Leaving or closing the screen cancels recording, STT, the
   gateway turn and playback: the microphone is never used in the background.
-- Audio: `AudioRecord` 16 kHz mono PCM → WAV, energy-based end of speech, 30 s max.
+- Audio: `AudioRecord` 16 kHz mono PCM → WAV, energy-based end of speech, 2 min max. The
+  noise floor is learnt only before speech starts (capped), then a lower release threshold
+  applies; the end-of-speech silence is a setting (1.5 / 2.5 default / 4 s / tap only).
 - STT/TTS: local Speaches server (`SpeachesClient`, OpenAI audio API, no auth), URL and models
   are persisted settings (`AppPrefs`). Android `TextToSpeech` is only a fallback when the
   Speaches synthesis fails.
 - Gateway: `ChatViewModel.sendVoice` reuses the normal turn loop and session, but the wire is
-  built by `VoiceMode`: system instruction (1–2 spoken sentences, no markdown), last 8 text
-  messages, no image, no context header, no tools, `max_completion_tokens: 150`. Voice
-  messages are persisted in the active conversation with a `voice` flag.
+  built by `VoiceMode`: spoken-answer system instruction (no markdown) whose length is a
+  setting (`VoiceMode.Length`: brief 250 / normal 700 default / detailed 1500 tokens), last 16
+  text messages, no image, no context header, no tools. Voice messages are persisted in the
+  active conversation with a `voice` flag. The badge at the bottom of the voice screen opens a
+  menu to resume a recent conversation or start a new one.
+- Chat conversations (0.26): strip of recent conversations under the header (tap = switch,
+  long press = rename/delete, « Toutes › » = full list with preview, relative date, ⋮ menu and
+  accent-insensitive search). Unused empty conversations are dropped when left.
 - The streamed answer is split by `SentenceChunker` (`.`, `!`, `?`, `…`, new lines; markdown,
   emoji and `<think>` blocks removed) and queued to `VoicePlayer` sentence by sentence.
 

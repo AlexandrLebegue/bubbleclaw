@@ -42,21 +42,21 @@ class VoiceModeTest {
         assertEquals("user", history.first().role)
         assertEquals("r12", history.last().text)
         assertEquals(VoiceMode.MAX_HISTORY, history.size)
-        // Window of 8 that would start on an assistant message is trimmed to a user turn.
-        val odd = listOf(assistant("a0")) + messages.takeLast(7)
+        // A window that would start on an assistant message is trimmed to a user turn.
+        val odd = listOf(assistant("a0")) + messages.takeLast(VoiceMode.MAX_HISTORY - 1)
         assertEquals("user", VoiceMode.history(odd).first().role)
     }
 
     @Test
-    fun wireStartsWithShortAnswerInstructionAndIsTextOnly() {
+    fun wireStartsWithSpokenAnswerInstructionAndIsTextOnly() {
         val wire = VoiceMode.toWire(
             listOf(ChatMessage.user("Bonjour", imagePath = "/x.jpg", contextHeader = "[Contexte écran]"))
         )
         assertEquals(2, wire.length())
         val system = wire.getJSONObject(0)
         assertEquals("system", system.getString("role"))
-        assertTrue(system.getString("content").contains("une ou deux phrases"))
-        assertTrue(system.getString("content").contains("sans markdown"))
+        assertTrue(system.getString("content").contains("trois à six phrases"))
+        assertTrue(system.getString("content").contains("Pas de markdown"))
         val first = wire.getJSONObject(1)
         assertEquals("user", first.getString("role"))
         assertEquals("Bonjour", first.getString("content"))
@@ -72,13 +72,35 @@ class VoiceModeTest {
             messages = VoiceMode.toWire(listOf(user("Salut"))),
             tools = null,
             stream = true,
-            maxCompletionTokens = VoiceMode.MAX_COMPLETION_TOKENS
+            maxCompletionTokens = VoiceMode.Length.Normal.maxTokens
         )
         assertEquals("openclaw/boss", payload.getString("model"))
         assertEquals("android:bubbleclaw:c1", payload.getString("user"))
         assertTrue(payload.getBoolean("stream"))
-        assertEquals(150, payload.getInt("max_completion_tokens"))
+        assertEquals(700, payload.getInt("max_completion_tokens"))
         assertFalse(payload.has("tools"))
+    }
+
+    @Test
+    fun answerLengthDrivesInstructionAndCap() {
+        val brief = VoiceMode.toWire(listOf(user("Salut")), VoiceMode.Length.Brief)
+            .getJSONObject(0).getString("content")
+        val detailed = VoiceMode.toWire(listOf(user("Salut")), VoiceMode.Length.Detailed)
+            .getJSONObject(0).getString("content")
+        assertTrue(brief.contains("une ou deux phrases"))
+        assertTrue(detailed.contains("détaillée"))
+        assertFalse(detailed.contains("une ou deux phrases"))
+        assertTrue(VoiceMode.Length.Brief.maxTokens < VoiceMode.Length.Normal.maxTokens)
+        assertTrue(VoiceMode.Length.Normal.maxTokens < VoiceMode.Length.Detailed.maxTokens)
+        // Even the brief mode leaves room for a reasoning model's preamble.
+        assertTrue(VoiceMode.Length.Brief.maxTokens > 150)
+    }
+
+    @Test
+    fun answerLengthKeysRoundTripAndUnknownFallsBackToNormal() {
+        for (length in VoiceMode.Length.values()) assertEquals(length, VoiceMode.Length.fromKey(length.key))
+        assertEquals(VoiceMode.Length.Normal, VoiceMode.Length.fromKey(null))
+        assertEquals(VoiceMode.Length.Normal, VoiceMode.Length.fromKey("bavard"))
     }
 
     @Test

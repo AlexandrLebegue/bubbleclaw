@@ -52,6 +52,9 @@ class VoiceActivity : AppCompatActivity(),
         private const val SILENT_PEAK_RMS = 350.0
         private const val RELISTEN_DELAY_MS = 350L
         private const val MAX_EMPTY_STREAK = 2
+        private const val LONG_ANSWER_CHARS = 260
+        private const val CONVERSATION_MENU_MAX = 8
+        private const val MENU_NEW = 1000
 
         /** When true, the screen starts listening as soon as it opens (bubble long press). */
         const val EXTRA_AUTO_LISTEN = "dev.bubbleclaw.extra.AUTO_LISTEN"
@@ -99,6 +102,7 @@ class VoiceActivity : AppCompatActivity(),
     /** Shown instead of the speaking hint when the Android voice replaced Speaches. */
     private var fallbackNotice: String? = null
     private var destroyed = false
+    private var answerTextSize = 22f
     private var closing = false
 
     private val chunker = SentenceChunker()
@@ -147,6 +151,7 @@ class VoiceActivity : AppCompatActivity(),
         status = findViewById(R.id.voice_status)
         hint = findViewById(R.id.voice_hint)
         badge = findViewById(R.id.voice_mode_badge)
+        badge.setOnClickListener { showConversationMenu() }
         cancelButton = findViewById(R.id.voice_cancel)
         transcriptScroll = findViewById(R.id.voice_transcript_scroll)
         userText = findViewById(R.id.voice_user_text)
@@ -681,6 +686,50 @@ class VoiceActivity : AppCompatActivity(),
         badge.text = getString(R.string.voice_badge, mode, viewModel.activeConversationTitle())
     }
 
+    /**
+     * Lets the user resume an earlier conversation (or start a new one) without leaving
+     * the voice screen. Whatever is in progress is stopped first.
+     */
+    private fun showConversationMenu() {
+        val conversations = viewModel.conversations().take(CONVERSATION_MENU_MAX)
+        val activeId = viewModel.activeConversationId()
+        val popup = android.widget.PopupMenu(this, badge)
+        popup.menu.add(0, MENU_NEW, 0, getString(R.string.chat_new_conversation))
+        conversations.forEachIndexed { index, conversation ->
+            val mark = if (conversation.id == activeId) "✓ " else ""
+            popup.menu.add(0, index, index + 1, mark + conversation.title)
+        }
+        popup.setOnMenuItemClickListener { item ->
+            val target = conversations.getOrNull(item.itemId)
+            if (item.itemId != MENU_NEW && (target == null || target.id == activeId)) return@setOnMenuItemClickListener true
+            stopEverything(keepPartial = true)
+            if (item.itemId == MENU_NEW) viewModel.newConversation() else viewModel.switchConversation(target!!.id)
+            showLastExchange()
+            updateBadge()
+            true
+        }
+        popup.show()
+    }
+
+    /** Shows the last question and answer of the active conversation (after a switch). */
+    private fun showLastExchange() {
+        val visible = viewModel.messages().filter {
+            (it.role == "user" || it.role == "assistant") && !it.isToolActivity && !it.isError && it.text.isNotBlank()
+        }
+        val lastUser = visible.lastOrNull { it.role == "user" }
+        if (lastUser == null) {
+            userText.visibility = View.GONE
+            answerText.visibility = View.GONE
+            answerText.text = ""
+            emptyText.visibility = View.VISIBLE
+            return
+        }
+        showUserText(lastUser.text)
+        visible.lastOrNull()?.takeIf { it.role == "assistant" }?.let {
+            showAnswerText(VoiceText.displayText(it.text))
+        }
+    }
+
     private fun showUserText(text: String) {
         emptyText.visibility = View.GONE
         userText.visibility = View.VISIBLE
@@ -697,6 +746,12 @@ class VoiceActivity : AppCompatActivity(),
             answerText.animate().alpha(1f).setDuration(220).start()
         }
         answerText.visibility = View.VISIBLE
+        // Long answers get a smaller size so more of them fits on screen.
+        val size = if (text.length > LONG_ANSWER_CHARS) 18f else 22f
+        if (answerTextSize != size) {
+            answerTextSize = size
+            answerText.textSize = size
+        }
         answerText.text = text
         transcriptScroll.post { transcriptScroll.fullScroll(View.FOCUS_DOWN) }
     }

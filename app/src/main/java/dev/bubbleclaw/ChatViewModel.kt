@@ -157,19 +157,40 @@ class ChatViewModel private constructor(context: Context) {
 
     fun activeConversationTitle(): String = conversationTitle
 
+    /**
+     * Saved conversations, newest first, with the active one reflecting the in-memory
+     * state. Empty conversations other than the active one are hidden (they only appear
+     * when a fresh session was opened and never used). Reads every file: not for hot paths.
+     */
     fun conversations(): List<ConversationStore.ConversationMeta> {
         val list = ConversationStore.list(appContext)
-        val current = ConversationStore.ConversationMeta(
-            activeId,
-            conversationTitle,
-            System.currentTimeMillis(),
-            activeSession
+        val messages = messages()
+        val current = ConversationStore.summarize(
+            ConversationStore.ConversationMeta(
+                activeId,
+                conversationTitle,
+                messages.lastOrNull()?.timestamp ?: System.currentTimeMillis(),
+                activeSession
+            ),
+            messages
         )
-        return if (list.any { it.id == activeId }) {
-            list.map { if (it.id == activeId) current else it }
+        val others = list.filter { it.id != activeId && !it.isEmpty && it.id !in deletedIds }
+        return (others + current).sortedByDescending { it.updatedAt }
+    }
+
+    /** Renames a conversation; the automatic title is never applied over a custom one. */
+    fun renameConversation(id: String, title: String, done: (() -> Unit)? = null) {
+        val clean = title.trim().replace(Regex("\\s+"), " ").take(60)
+        if (clean.isEmpty()) return
+        if (id == activeId) {
+            synchronized(lock) { conversationTitle = clean }
+            persist()
         } else {
-            listOf(current) + list
+            persistence.execute { ConversationStore.rename(appContext, id, clean) }
         }
+        // Runs after the write above (same single-thread executor).
+        persistence.execute { main.post { done?.invoke() } }
+        notifyChanged()
     }
 
     fun newConversation() {
@@ -177,6 +198,7 @@ class ChatViewModel private constructor(context: Context) {
         if (current.isEmpty() && conversationTitle == ConversationStore.defaultTitle()) return
         generation++
         activeClient?.cancel()
+        dropIfUnused()
         val meta = ConversationStore.create(appContext, AppPrefs.sessionId)
         activate(meta, emptyList())
         notifyChanged()
@@ -211,6 +233,7 @@ class ChatViewModel private constructor(context: Context) {
         val meta = ConversationStore.list(appContext).firstOrNull { it.id == id } ?: return
         generation++
         activeClient?.cancel()
+        dropIfUnused()
         val loaded = ConversationStore.load(appContext, id)
         val title = if (meta.title == ConversationStore.defaultTitle()) {
             ConversationStore.titleFor(loaded)
@@ -248,6 +271,14 @@ class ChatViewModel private constructor(context: Context) {
         }
         notifyChanged()
         return true
+    }
+
+    /** Deletes the active conversation file when it was never used (before leaving it). */
+    private fun dropIfUnused() {
+        val id = activeId
+        val unused = synchronized(lock) { messageList.isEmpty() } &&
+            conversationTitle == ConversationStore.defaultTitle()
+        if (unused) persistence.execute { ConversationStore.delete(appContext, id) }
     }
 
     private fun activate(meta: ConversationStore.ConversationMeta, loaded: List<ChatMessage>) {
@@ -440,8 +471,9 @@ class ChatViewModel private constructor(context: Context) {
                 val client = ApiClient.fromPrefs(session)
                 activeClient = client
                 val result = try {
-                    val wire = if (voice != null) VoiceMode.toWire(messages()) else buildWire()
-                    val cap = if (voice != null) VoiceMode.MAX_COMPLETION_TOKENS else null
+                    val length = AppPrefs.voiceAnswerLength
+                    val wire = if (voice != null) VoiceMode.toWire(messages(), length) else buildWire()
+                    val cap = if (voice != null) length.maxTokens else null
                     client.send(wire, tools, cap) { piece ->
                         main.post {
                             if (turn == generation) {
