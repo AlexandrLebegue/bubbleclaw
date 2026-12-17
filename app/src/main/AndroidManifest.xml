@@ -56,9 +56,14 @@
             </intent-filter>
         </activity>
 
+        <!-- Own task: the translucent panel must float over the app in use, never over
+             BubbleClaw's main screen left in recents (shared default task affinity). -->
         <activity
             android:name=".ChatActivity"
+            android:autoRemoveFromRecents="true"
+            android:excludeFromRecents="true"
             android:exported="false"
+            android:taskAffinity="dev.bubbleclaw.chat"
             android:theme="@style/Theme.BubbleClaw.Chat"
             android:windowSoftInputMode="adjustResize" />
 
