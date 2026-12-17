@@ -107,6 +107,9 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
 
     private var renderedCount = -1
     private var renderedConversationId: String? = null
+    /** Material "emphasized decelerate": fast start, long soft landing. */
+    private val emphasized = android.view.animation.PathInterpolator(0.05f, 0.7f, 0.1f, 1f)
+    private val decelerate = android.view.animation.DecelerateInterpolator(2f)
     private var wasStreaming = false
     private val happyReset = Runnable {
         if (!viewModel.isStreaming) mascot.mood = LobsterMood.Idle
@@ -116,8 +119,6 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
     private var contextInfo: ScreenContextInfo? = null
     private var currentImagePath: String? = null
     private var shimmer: ShimmerDrawable? = null
-    private var bubbleCenterX = -1
-    private var bubbleCenterY = -1
     private var closing = false
 
     /** Keyboard open: the composer must stay visible above it, messages shrink first. */
@@ -133,8 +134,12 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
     private val listExecutor = Executors.newSingleThreadExecutor()
 
     private val pickAttachment = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        awaitingResult = false
         if (uri != null) importAttachment(uri)
     }
+
+    /** True while the system picker or the mic permission dialog covers the panel. */
+    private var awaitingResult = false
 
     private val contextListener: (ScreenContextInfo?) -> Unit = { info ->
         if (info != null) {
@@ -186,12 +191,12 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
         // While the answer streams, the waves pulse with the incoming text.
         wave.outputLevel = { streamLevel() }
 
-        bubbleCenterX = intent.getIntExtra(BubbleService.EXTRA_BUBBLE_X, -1)
-        bubbleCenterY = intent.getIntExtra(BubbleService.EXTRA_BUBBLE_Y, -1)
         if (savedInstanceState == null) {
             panel.alpha = 0f
-            panel.scaleX = 0.85f
-            panel.scaleY = 0.85f
+            panel.translationY = dp(ENTRANCE_SLIDE_DP).toFloat()
+            panel.scaleX = ENTRANCE_SCALE
+            panel.scaleY = ENTRANCE_SCALE
+            root.alpha = 0f
         }
 
         shimmer = ShimmerDrawable().also { contextCard.foreground = it }
@@ -205,21 +210,17 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
             )
         )
 
-        // Anchor the panel on the same side as the bubble, never flush with the screen edge.
-        val bubbleAtBottom = intent.getBooleanExtra(BubbleService.EXTRA_BUBBLE_AT_BOTTOM, false)
+        // The panel always sits at the bottom of the screen: the field stays under the thumb
+        // (and right above the keyboard once it opens). The bubble parks at the top center.
         val panelParams = panel.layoutParams as? FrameLayout.LayoutParams
             ?: FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT
             )
-        panelParams.gravity = if (bubbleAtBottom) {
-            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-        } else {
-            Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        }
-        // The bubble parks at the top center while the panel is open, so leave room for it.
-        panelParams.topMargin = dp(if (bubbleAtBottom) 16 else 88)
-        panelParams.bottomMargin = dp(if (bubbleAtBottom) 24 else 16)
+        panelParams.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        // Leave room for the parked bubble above the panel when it grows tall.
+        panelParams.topMargin = dp(88)
+        panelParams.bottomMargin = dp(12)
         panelParams.leftMargin = dp(16)
         panelParams.rightMargin = dp(16)
         panel.layoutParams = panelParams
@@ -259,7 +260,10 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
             AppPrefs.sendScreenshot = !AppPrefs.sendScreenshot
             updateComposerToggles()
         }
-        attachButton.setOnClickListener { pickAttachment.launch("image/*") }
+        attachButton.setOnClickListener {
+            awaitingResult = true
+            pickAttachment.launch("image/*")
+        }
         ContextHolder.addListener(contextListener)
         contextInfo = resolveContext()
         populateContext(contextInfo)
@@ -298,8 +302,10 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
             playPanelEntrance()
         } else {
             panel.alpha = 1f
+            panel.translationY = 0f
             panel.scaleX = 1f
             panel.scaleY = 1f
+            root.alpha = 1f
         }
     }
 
@@ -308,27 +314,45 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
         closePanel()
     }
 
+    /**
+     * Opening: the veil fades in, the panel rises from the bottom while it settles to full
+     * size, then its sections (header, strip, context, messages, composer) follow in a
+     * short cascade. Rendered on a hardware layer so the glass panel and its shadow do not
+     * redraw every frame.
+     */
     private fun playPanelEntrance() {
+        // Wait for the first real layout so the panel is measured with its messages.
         panel.post {
             if (isFinishing || isDestroyed) return@post
-            val location = IntArray(2)
-            panel.getLocationOnScreen(location)
-            if (bubbleCenterX >= 0 && bubbleCenterY >= 0) {
-                panel.pivotX = (bubbleCenterX - location[0]).toFloat()
-                panel.pivotY = (bubbleCenterY - location[1]).toFloat()
-            } else {
-                panel.pivotX = panel.width / 2f
-                panel.pivotY = panel.height.toFloat()
-            }
+            root.animate().alpha(1f).setDuration(220).setInterpolator(decelerate).start()
+            panel.pivotX = panel.width / 2f
+            panel.pivotY = panel.height.toFloat()
             panel.animate().cancel()
             panel.animate()
                 .alpha(1f)
+                .translationY(0f)
                 .scaleX(1f)
                 .scaleY(1f)
-                .setStartDelay(150)
-                .setDuration(180)
-                .setInterpolator(android.view.animation.DecelerateInterpolator())
+                .setStartDelay(40)
+                .setDuration(340)
+                .setInterpolator(emphasized)
+                .withLayer()
                 .start()
+            var delay = 90L
+            for (i in 0 until panel.childCount) {
+                val section = panel.getChildAt(i)
+                if (section.visibility != View.VISIBLE) continue
+                section.alpha = 0f
+                section.translationY = dp(10).toFloat()
+                section.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setStartDelay(delay)
+                    .setDuration(260)
+                    .setInterpolator(decelerate)
+                    .start()
+                delay += 35L
+            }
         }
     }
 
@@ -343,13 +367,25 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
             runCatching { finish() }
             return
         }
+        // Not on screen: animations may never run, close right away.
+        if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+            finish()
+            overridePendingTransition(0, 0)
+            return
+        }
+        // Safety net in case the end action never fires.
+        panel.postDelayed({ if (!isFinishing && !isDestroyed) finish() }, CLOSE_FALLBACK_MS)
         panel.animate().cancel()
+        root.animate().alpha(0f).setStartDelay(60).setDuration(160).start()
         panel.animate()
             .alpha(0f)
-            .scaleX(0.85f)
-            .scaleY(0.85f)
-            .setDuration(140)
-            .setInterpolator(android.view.animation.AccelerateInterpolator())
+            .translationY(dp(ENTRANCE_SLIDE_DP / 2).toFloat())
+            .scaleX(ENTRANCE_SCALE)
+            .scaleY(ENTRANCE_SCALE)
+            .setStartDelay(0)
+            .setDuration(180)
+            .setInterpolator(android.view.animation.AccelerateInterpolator(1.5f))
+            .withLayer()
             .withEndAction {
                 finish()
                 overridePendingTransition(0, 0)
@@ -361,6 +397,15 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
         super.onStop()
         // The microphone is only used while the panel is in front.
         if (!isChangingConfigurations) cancelDictation()
+        // Home, app switch or screen off: a floating panel has no place in the background
+        // (the bubble would keep trying to close a hidden panel). The conversation and any
+        // answer in progress live in the engine, the next tap reopens them.
+        if (!isChangingConfigurations && !awaitingResult && !isFinishing) {
+            Diag.log("chat panel left the screen, closing")
+            closing = true
+            finish()
+            overridePendingTransition(0, 0)
+        }
     }
 
     override fun onDestroy() {
@@ -576,11 +621,36 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
         // Rebuild on a new message, and on a conversation switch even when both threads
         // have the same number of messages.
         val conversationId = viewModel.activeConversationId()
-        if (messages.size != renderedCount || conversationId != renderedConversationId) {
+        val sameConversation = conversationId == renderedConversationId
+        var smoothScroll = false
+        if (sameConversation && renderedCount > 0 && messages.size > renderedCount) {
+            // New messages in the thread on screen: append them only, the rest stays put.
+            val replacesStream = streamingView != null
+            removeTransient(streamingView)
+            removeTransient(thinkingView)
+            streamingView = null
+            thinkingView = null
+            val first = container.childCount
+            for (message in messages.subList(renderedCount, messages.size)) addMessageView(message)
+            for (i in first until container.childCount) {
+                val view = container.getChildAt(i)
+                // The final answer takes the place of the streamed text already on screen.
+                val isAnswer = (view as? LinearLayout)?.gravity?.and(Gravity.START) == Gravity.START
+                if (!(replacesStream && isAnswer)) animateIn(view, (i - first) * 45L)
+            }
+            renderedCount = messages.size
+            smoothScroll = true
+        } else if (messages.size != renderedCount || !sameConversation) {
+            // First message of an empty thread: it appears like the following ones.
+            val firstMessages = sameConversation && renderedCount == 0 && messages.isNotEmpty()
             renderedConversationId = conversationId
             container.removeAllViews()
             if (messages.isEmpty()) addEmptyState()
             for (message in messages) addMessageView(message)
+            if (firstMessages) {
+                for (i in 0 until container.childCount) animateIn(container.getChildAt(i), i * 45L)
+                smoothScroll = true
+            }
             renderedCount = messages.size
             streamingView = null
             thinkingView = null
@@ -589,31 +659,31 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
         if (viewModel.isStreaming) {
             val text = viewModel.streamingText
             if (text.isBlank()) {
-                streamingView?.let { view ->
-                    (view.parent as? ViewGroup)?.removeView(view)
-                }
+                removeTransient(streamingView)
                 streamingView = null
-                if (thinkingView == null) thinkingView = addThinkingBubble()
-            } else {
-                thinkingView?.let { view ->
-                    (view.parent as? ViewGroup)?.removeView(view)
+                if (thinkingView == null) {
+                    thinkingView = addThinkingBubble().also { indicator ->
+                        (indicator.parent as? View)?.let { animateIn(it, 120L) }
+                    }
+                    smoothScroll = true
                 }
+            } else {
+                removeTransient(thinkingView)
                 thinkingView = null
                 val view = streamingView
                 if (view == null || view.parent == null) {
-                    streamingView = addAssistantBubble(text)
+                    streamingView = addAssistantBubble(text).also { bubble ->
+                        (bubble.parent as? View)?.let { animateIn(it, 0L) }
+                    }
+                    smoothScroll = true
                 } else {
                     applyAssistantText(view, text)
                 }
             }
         } else {
-            streamingView?.let { view ->
-                (view.parent as? ViewGroup)?.removeView(view)
-            }
+            removeTransient(streamingView)
             streamingView = null
-            thinkingView?.let { view ->
-                (view.parent as? ViewGroup)?.removeView(view)
-            }
+            removeTransient(thinkingView)
             thinkingView = null
         }
         headerDots.visibility =
@@ -646,7 +716,26 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
             mascot.mood = LobsterMood.Idle
         }
 
-        adjustScroll()
+        adjustScroll(smoothScroll)
+    }
+
+    /** Removes a streaming/thinking bubble together with its row. */
+    private fun removeTransient(view: View?) {
+        val row = view?.parent as? View ?: return
+        if (row.parent === container) container.removeView(row) else (view.parent as? ViewGroup)?.removeView(view)
+    }
+
+    /** New message: fades in while sliding up a little. */
+    private fun animateIn(view: View, delay: Long) {
+        view.alpha = 0f
+        view.translationY = dp(14).toFloat()
+        view.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setStartDelay(delay)
+            .setDuration(280)
+            .setInterpolator(decelerate)
+            .start()
     }
 
     // region Composer action, dictation and waves
@@ -732,6 +821,7 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
         if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
+            awaitingResult = true
             androidx.core.app.ActivityCompat.requestPermissions(
                 this,
                 arrayOf(android.Manifest.permission.RECORD_AUDIO),
@@ -822,6 +912,7 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != REQUEST_DICTATION) return
+        awaitingResult = false
         if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) {
             startDictation()
         } else {
@@ -1393,13 +1484,14 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
     private fun maxBubbleWidth(): Int =
         (resources.displayMetrics.widthPixels * 0.82f).toInt()
 
-    private fun adjustScroll() {
+    private fun adjustScroll(smooth: Boolean = false) {
         scroll.post {
             val content = scroll.getChildAt(0) ?: return@post
             if (content.height <= scroll.height) {
                 scroll.scrollTo(0, 0)
             } else {
-                scroll.fullScroll(View.FOCUS_DOWN)
+                val bottom = content.height - scroll.height
+                if (smooth) scroll.smoothScrollTo(0, bottom) else scroll.scrollTo(0, bottom)
             }
         }
     }
@@ -1468,6 +1560,9 @@ class ChatActivity : AppCompatActivity(), ChatViewModel.Listener {
 
     private companion object {
         const val REQUEST_DICTATION = 4108
+        const val ENTRANCE_SLIDE_DP = 56
+        const val CLOSE_FALLBACK_MS = 700L
+        const val ENTRANCE_SCALE = 0.94f
         /** Conversations shown in the strip; the full list is one tap away. */
         const val STRIP_MAX = 12
         /** The search field appears once the list is longer than this. */

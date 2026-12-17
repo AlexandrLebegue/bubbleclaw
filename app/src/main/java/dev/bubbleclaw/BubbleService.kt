@@ -36,9 +36,6 @@ class BubbleService : Service() {
         const val EXTRA_IMAGE_PATH = "extra_image_path"
         const val EXTRA_THUMB_PATH = "extra_thumb_path"
         const val EXTRA_CONTEXT = "extra_context"
-        const val EXTRA_BUBBLE_AT_BOTTOM = "extra_bubble_at_bottom"
-        const val EXTRA_BUBBLE_X = "extra_bubble_x"
-        const val EXTRA_BUBBLE_Y = "extra_bubble_y"
 
         private const val CHANNEL_ID = "bubble"
         private const val NOTIFICATION_ID = 1
@@ -679,27 +676,11 @@ class BubbleService : Service() {
         Diag.log("chat open requested")
         ContextHolder.put(info)
         bubbleView?.state = BubbleState.Idle
-        val screenHeight = resources.displayMetrics.heightPixels
-        val size = dp(AppPrefs.bubbleSizeDp)
-        val bubbleCenterX = if (movedForChat) {
-            resources.displayMetrics.widthPixels / 2
-        } else {
-            (params?.x ?: 0) + size / 2
-        }
-        val bubbleCenterY = if (movedForChat) {
-            topBubbleY() + size / 2
-        } else {
-            (params?.y ?: 0) + size / 2
-        }
-        val bubbleAtBottom = !movedForChat && bubbleCenterY > screenHeight / 2
         val intent = Intent(this, ChatActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             putExtra(EXTRA_IMAGE_PATH, info.imagePath)
             putExtra(EXTRA_THUMB_PATH, info.thumbPath)
             putExtra(EXTRA_CONTEXT, info.summary())
-            putExtra(EXTRA_BUBBLE_AT_BOTTOM, bubbleAtBottom)
-            putExtra(EXTRA_BUBBLE_X, bubbleCenterX)
-            putExtra(EXTRA_BUBBLE_Y, bubbleCenterY)
         }
         runCatching { startActivity(intent) }
             .onFailure { Diag.log("chat start failed: ${it.javaClass.simpleName}") }

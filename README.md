@@ -40,8 +40,9 @@ contexte de ce que tu regardais, puis discute avec ton agent.
   un léger voile sombre (`#66000000`) pour détacher la discussion de l'app
   derrière ; seule la carte du panneau est opaque (`#FF1B1518`, largeur 92 %
   plafonnée à 420 dp, hauteur maximale 80 % de la zone utile, coins arrondis
-  24 dp, bordure corail, ombre). Marge de 16 dp sur les côtés. À l'ouverture, la bulle se déplace en haut au centre et le panneau
-  s'ouvre juste en dessous. Un tap hors du panneau le ferme.
+  24 dp, bordure corail, ombre). Marge de 16 dp sur les côtés. À l'ouverture, la bulle se déplace en haut au centre ; le panneau est
+  toujours ancré en bas de l'écran (0.27) pour que le champ de saisie reste
+  sous le pouce, puis juste au-dessus du clavier. Un tap hors du panneau le ferme.
 - **Ouverture immédiate** : le panneau s'affiche au tap avec un squelette
   « Capture de l'écran… » et un shimmer, puis la carte se remplit quand la
   capture est prête, sans relancer l'activité. Le décodage, le redimensionnement
@@ -55,11 +56,14 @@ contexte de ce que tu regardais, puis discute avec ton agent.
   nues et les autolinks `<https://…>` / `www.…` sont cliquables et colorés en
   corail. Les tableaux GFM (`| col | col |` + ligne `|---|`) sont détectés et
   rendus en grille dessinée avec cellules, en-tête et séparateurs.
-- **Animation d'ouverture** : la bulle s'enfonce (0.86, 90 ms), glisse en haut
-  au centre du téléphone (220 ms), puis le panneau se déploie depuis le centre
-  de la bulle (0.85 → 1.0, fondu 180 ms). À chaque tap, le homard plisse les
-  yeux et lève ses pinces pendant 460 ms. La fermeture inverse dure 140 ms puis
-  la bulle remonte et retrouve sa position précédente. Retour haptique léger.
+- **Animation d'ouverture** : la bulle s'enfonce (0.86, 90 ms) et glisse en haut
+  au centre du téléphone (220 ms) ; le voile apparaît en fondu, le panneau monte
+  depuis le bas (56 dp, 0.94 → 1.0, 340 ms, courbe « emphasized », rendu sur
+  calque matériel) et ses sections suivent en cascade (35 ms d'écart). Les
+  nouveaux messages s'ajoutent sans reconstruire le fil et glissent en place
+  (fondu + 14 dp, 280 ms), avec un défilement doux. À chaque tap, le homard
+  plisse les yeux et lève ses pinces pendant 460 ms. La fermeture redescend le
+  panneau en 180 ms puis la bulle retrouve sa position. Retour haptique léger.
 - **Second tap sur la bulle** : si la discussion est déjà ouverte, le même tap
   joue l'animation inverse et ferme le panneau, sans nouvelle capture ni
   réouverture, même si une capture est encore en cours (elle est annulée). L'état
